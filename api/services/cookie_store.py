@@ -13,6 +13,7 @@ from tiktok_uploader.Config import Config
 from tiktok_uploader.cookies import (
     delete_cookies_file,
     load_cookies_from_file,
+    load_device_from_file,
     save_cookies_to_file,
 )
 
@@ -57,6 +58,13 @@ def list_usernames_on_disk() -> list[str]:
         if fname.startswith(COOKIE_PREFIX) and fname.endswith(".cookie"):
             out.append(fname[len(COOKIE_PREFIX):-len(".cookie")])
     return sorted(out)
+
+
+def device_of(username: str) -> str:
+    """'desktop' or 'mobile' — which login flow produced this account's
+    session, read from the marker file `login()` writes alongside the
+    cookie/UA. Defaults to 'desktop' for accounts that predate this field."""
+    return load_device_from_file(f"{COOKIE_PREFIX}{username}")
 
 
 def has_valid_session(username: str) -> bool:

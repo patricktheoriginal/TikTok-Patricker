@@ -19,6 +19,7 @@ class AccountRead(BaseModel):
     display_name: Optional[str]
     cookie_path: str
     has_valid_session: bool
+    device: str = "desktop"
     created_at: datetime
     updated_at: datetime
     last_used_at: Optional[datetime]
@@ -52,6 +53,9 @@ class UploadOptions(BaseModel):
     proxy: str = ""
     watermark_text: Optional[str] = Field(default=None, max_length=60)
     music_track: Optional[str] = Field(default=None, max_length=255)
+    # Milliseconds into the video to use as the TikTok cover (poster_delay in
+    # the publish payload). None/0 = TikTok picks automatically.
+    cover_ms: Optional[int] = Field(default=None, ge=0, le=600_000)
 
 
 class UploadYouTubeRequest(BaseModel):
@@ -118,6 +122,8 @@ class UploadLogListItem(BaseModel):
     status: str
     stage: str
     message: Optional[str]
+    video_name: Optional[str] = None
+    post_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -126,6 +132,60 @@ class UploadLogListItem(BaseModel):
 
 class UploadLogDetail(UploadLogListItem):
     output: str
+    stats_json: Optional[str] = None
+
+
+class HashtagSuggestions(BaseModel):
+    hashtags: list[str]
+
+
+# ---------- uploads from the library (existing VideosDirPath file) ----------
+# Backs both "repost" (from a past log) and "promote draft to upload" — the
+# video bytes are already on disk, so this skips the temp-file dance entirely.
+
+class LibraryUploadRequest(BaseModel):
+    username: str
+    title: str = Field(min_length=1, max_length=2200)
+    video_name: str
+    options: UploadOptions = Field(default_factory=UploadOptions)
+
+
+# ---------- drafts (saved, not-yet-uploaded) ----------------------------------
+
+class DraftCreate(BaseModel):
+    username: Optional[str] = None
+    title: str = Field(default="", max_length=2200)
+    source_type: Literal["library", "youtube"]
+    source_ref: str
+    options: UploadOptions = Field(default_factory=UploadOptions)
+
+    @field_validator("source_ref")
+    @classmethod
+    def _non_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("source_ref is required")
+        return v
+
+
+class DraftRead(BaseModel):
+    id: int
+    username: Optional[str]
+    title: str
+    source_type: str
+    source_ref: str
+    options_json: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- photo/carousel post (Beta, unverified endpoint) -------------------
+
+class PhotoUploadRequest(BaseModel):
+    username: str
+    title: str = Field(min_length=1, max_length=2200)
+    options: UploadOptions = Field(default_factory=UploadOptions)
 
 
 # ---------- settings -----------------------------------------------------------

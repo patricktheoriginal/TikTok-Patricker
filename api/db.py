@@ -64,12 +64,34 @@ def override_engine(new_engine: Engine) -> None:
     engine = new_engine
 
 
+# Columns added to existing tables after their first release. create_all()
+# only creates missing *tables*, not missing *columns* on tables that already
+# exist on disk — an existing deployment's accounts.db predates these, so we
+# add them by hand, once, if absent. (table, column, ddl_type_and_default)
+_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
+    ("accounts", "device", "VARCHAR(16) NOT NULL DEFAULT 'desktop'"),
+    ("upload_logs", "video_name", "VARCHAR(255)"),
+    ("upload_logs", "post_url", "VARCHAR(512)"),
+    ("upload_logs", "stats_json", "TEXT"),
+]
+
+
+def _run_column_migrations() -> None:
+    with engine.connect() as conn:
+        for table, column, ddl in _COLUMN_MIGRATIONS:
+            existing = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        conn.commit()
+
+
 def init_db() -> None:
     """Create tables if they don't exist. Idempotent."""
     # Import models so SQLModel.metadata sees them.
     from api import models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
+    _run_column_migrations()
 
 
 def get_session() -> Iterator[Session]:

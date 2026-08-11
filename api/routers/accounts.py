@@ -52,6 +52,7 @@ def create_account(payload: AccountCreate, session: Session = Depends(get_sessio
         display_name=payload.display_name,
         cookie_path=cookie_store.cookie_file_path(payload.username),
         has_valid_session=cookie_store.has_valid_session(payload.username),
+        device=cookie_store.device_of(payload.username),
     )
     session.add(acct)
     session.commit()
@@ -117,6 +118,7 @@ def import_from_disk(session: Session = Depends(get_session)):
             username=username,
             cookie_path=cookie_store.cookie_file_path(username),
             has_valid_session=cookie_store.has_valid_session(username),
+            device=cookie_store.device_of(username),
         )
         session.add(acct)
         imported.append(acct)

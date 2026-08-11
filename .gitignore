@@ -159,3 +159,7 @@ node_modules/
 # Misc
 tests/
 tiktok_uploader/tiktok-signature/command.txt
+
+# Claude Code local dev-server config, TS build cache
+.claude/
+webapp/tsconfig.tsbuildinfo

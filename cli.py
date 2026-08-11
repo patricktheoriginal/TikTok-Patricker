@@ -42,6 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     lp = sub.add_parser("login", help="Log in and save session cookies")
     lp.add_argument("-n", "--name", required=True)
+    lp.add_argument(
+        "-m", "--mobile", action="store_true",
+        help="Log in with a mobile (Android Chrome) emulated browser instead of desktop",
+    )
 
     up = sub.add_parser("upload", help="Upload a video to TikTok")
     up.add_argument("-u", "--users", required=True)
@@ -147,7 +151,7 @@ def _enqueue_scheduled_upload(args) -> None:
 
 
 def do_login(args) -> None:
-    tiktok.login(args.name)
+    tiktok.login(args.name, mobile=args.mobile)
 
 
 def do_upload(args) -> None:
@@ -277,8 +281,8 @@ def _repl() -> None:
     completer = WordCompleter(
         ["login", "upload", "show", "schedule", "help", "exit",
          "-n", "-u", "-v", "-yt", "-t", "-sc", "-ct", "-d", "-st", "-vi",
-         "-bo", "-bc", "-ai", "-p", "--name", "--users", "--video",
-         "--youtube", "--title", "--schedule", "list", "cancel"],
+         "-bo", "-bc", "-ai", "-p", "-m", "--name", "--users", "--video",
+         "--youtube", "--title", "--schedule", "--mobile", "list", "cancel"],
         ignore_case=True,
     )
     history_path = os.path.expanduser("~/.tiktok_uploader_history")

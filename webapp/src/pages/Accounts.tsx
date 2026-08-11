@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Trash2, RefreshCcw, LogIn, Download, Users } from "lucide-react";
+import { Trash2, RefreshCcw, LogIn, Download, Users, Smartphone, Monitor } from "lucide-react";
 import { Accounts } from "../api/client";
 import { useToast } from "../components/Toast";
 import { SkeletonRows } from "../components/Skeleton";
@@ -39,7 +39,8 @@ export default function AccountsPage() {
         <div>
           <h2 className="text-2xl font-black tracking-tight text-white">Accounts</h2>
           <p className="text-sm text-tiktok-muted mt-1">
-            TikTok accounts saved via CLI or browser login.
+            TikTok accounts saved via CLI or browser login. Want a mobile-web session instead of
+            desktop? <code className="text-tiktok-text">python cli.py login -n name -m</code>.
           </p>
         </div>
         <div className="flex gap-2">
@@ -64,16 +65,17 @@ export default function AccountsPage() {
             <tr>
               <th className="text-left p-3">Username</th>
               <th className="text-left p-3">Display name</th>
+              <th className="text-left p-3">Device</th>
               <th className="text-left p-3">Session</th>
               <th className="text-left p-3">Last used</th>
               <th className="p-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-tiktok-border">
-            {isLoading && <SkeletonRows cols={5} />}
+            {isLoading && <SkeletonRows cols={6} />}
             {!isLoading && data && data.length === 0 && (
               <tr>
-                <td className="p-10 text-center text-tiktok-muted" colSpan={5}>
+                <td className="p-10 text-center text-tiktok-muted" colSpan={6}>
                   <Users className="mx-auto mb-2 opacity-40" size={28} />
                   No accounts yet. Use "Add via browser" or "Import from disk".
                 </td>
@@ -83,6 +85,12 @@ export default function AccountsPage() {
               <tr key={a.id} className="hover:bg-white/5 transition-colors">
                 <td className="p-3 font-medium text-white">{a.username}</td>
                 <td className="p-3 text-tiktok-muted">{a.display_name ?? "—"}</td>
+                <td className="p-3">
+                  <span className="chip bg-tiktok-panel2 text-tiktok-muted inline-flex items-center gap-1">
+                    {a.device === "mobile" ? <Smartphone size={12} /> : <Monitor size={12} />}
+                    {a.device === "mobile" ? "Mobile" : "Desktop"}
+                  </span>
+                </td>
                 <td className="p-3">
                   <span
                     className={

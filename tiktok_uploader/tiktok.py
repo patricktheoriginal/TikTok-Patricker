@@ -81,7 +81,7 @@ def wait_for_session_cookies(driver, poll_interval: float = 1.0, timeout: float 
 		time.sleep(poll_interval)
 
 
-def login(login_name: str):
+def login(login_name: str, mobile: bool = False):
 	# Check if login name is already save in file.
 	cookies = load_cookies_from_file(f"tiktok_session-{login_name}")
 	session_cookie = next((c for c in cookies if c["name"] == 'sessionid'), None)
@@ -98,8 +98,9 @@ def login(login_name: str):
 	session_cookies = None
 	browser = None
 	for attempt in range(1, max_attempts + 1):
-		print(f"[login] Launching Chrome… (attempt {attempt}/{max_attempts})", flush=True)
-		browser = Browser.get()
+		device = "mobile" if mobile else "desktop"
+		print(f"[login] Launching Chrome ({device})… (attempt {attempt}/{max_attempts})", flush=True)
+		browser = Browser.get(mobile=mobile)
 		print("[login] Chrome is up — opening the TikTok login page…", flush=True)
 		browser.driver.get(os.getenv("TIKTOK_LOGIN_URL"))
 		print("[login] Please log in in the Chrome window that just opened.", flush=True)
@@ -129,15 +130,85 @@ def login(login_name: str):
 	# Persist the exact UA the login browser presented, so every future
 	# upload for this account reuses the same fingerprint instead of a
 	# fresh random one each time.
-	from tiktok_uploader.cookies import save_user_agent_to_file
+	from tiktok_uploader.cookies import save_user_agent_to_file, save_device_to_file
 	save_user_agent_to_file(browser.user_agent, f"tiktok_session-{login_name}")
+	save_device_to_file("mobile" if mobile else "desktop", f"tiktok_session-{login_name}")
 	browser.driver.quit()
 
 	return session_cookie.get("value", "")
 
 
 # Local Code...
-def upload_video(session_user, video, title, schedule_time=0, allow_comment=1, allow_duet=0, allow_stitch=0, visibility_type=0, brand_organic_type=0, branded_content_type=0, ai_label=0, proxy=None, progress_cb=None):
+def fetch_video_stats(session, item_id: str):
+	"""BETA / unverified: best-effort call to TikTok's public item-detail
+	endpoint for view/like/comment/share counts. This endpoint isn't
+	documented anywhere the project can point to — it's the shape commonly
+	used by TikTok scraping tools, not something verified against this
+	project's own traffic. Never raises: returns None on anything unexpected
+	so a stats failure can't take down the upload it's attached to."""
+	try:
+		url = f"https://www.tiktok.com/api/item/detail/?itemId={item_id}&aid=1988"
+		r = session.get(url, timeout=15)
+		if r.status_code != 200:
+			return None
+		item = r.json().get("itemInfo", {}).get("itemStruct", {})
+		stats = item.get("stats") or {}
+		author = item.get("author", {}).get("uniqueId")
+		if not stats and not author:
+			return None
+		return {
+			"play_count": stats.get("playCount"),
+			"digg_count": stats.get("diggCount"),
+			"comment_count": stats.get("commentCount"),
+			"share_count": stats.get("shareCount"),
+			"author_unique_id": author,
+		}
+	except Exception:
+		return None
+
+
+def _try_fill_post_info(session, publish_response, result_info: dict) -> None:
+	"""BETA / unverified: best-effort extraction of the new post's id from the
+	publish response, then a best-effort stats lookup. The publish endpoint's
+	success payload shape beyond `status_code` isn't something this project
+	has confirmed — this walks a few plausible key paths and gives up
+	quietly (leaving result_info empty) rather than guessing wrong."""
+	try:
+		body = publish_response.json()
+	except Exception:
+		return
+	item_id = None
+	for path in (
+		("data", "aweme_id"), ("data", "item_id"), ("data", "video_id"),
+		("aweme_id",), ("item_id",),
+	):
+		node = body
+		for key in path:
+			if not isinstance(node, dict) or key not in node:
+				node = None
+				break
+			node = node[key]
+		if node:
+			item_id = str(node)
+			break
+	if not item_id:
+		print("[stats] Could not determine the new post's id from the publish response — "
+		      "skipping post_url/stats (Beta feature, TikTok's response shape may differ).")
+		return
+	stats = fetch_video_stats(session, item_id)
+	author = (stats or {}).get("author_unique_id")
+	result_info["post_url"] = (
+		f"https://www.tiktok.com/@{author}/video/{item_id}" if author
+		else f"https://www.tiktok.com/video/{item_id}"
+	)
+	if stats:
+		result_info["stats"] = stats
+		print(f"[stats] {stats}")
+	else:
+		print("[stats] Stats endpoint returned nothing usable (Beta feature) — post_url still saved.")
+
+
+def upload_video(session_user, video, title, schedule_time=0, allow_comment=1, allow_duet=0, allow_stitch=0, visibility_type=0, brand_organic_type=0, branded_content_type=0, ai_label=0, proxy=None, progress_cb=None, cover_ms=0, result_info=None):
 	from tiktok_uploader.cookies import load_user_agent_from_file, save_user_agent_to_file
 
 	def _report(stage, percent=None):
@@ -382,7 +453,7 @@ def upload_video(session_user, video, title, schedule_time=0, allow_comment=1, a
 					"text_extra": text_extra,
 					"markup_text": markup_text,
 					"music_info": {},
-					"poster_delay": 0,
+					"poster_delay": cover_ms,
 				}
 			}
 		]
@@ -435,6 +506,8 @@ def upload_video(session_user, video, title, schedule_time=0, allow_comment=1, a
 			print(f"Published successfully {'| Scheduled for ' + str(schedule_time) if schedule_time else ''}")
 			_report("Published", 100)
 			uploaded = True
+			if result_info is not None:
+				_try_fill_post_info(session, r, result_info)
 			break
 		else:
 			print("[-] Publish failed to Tiktok, trying again...")
@@ -475,7 +548,7 @@ def upload_video(session_user, video, title, schedule_time=0, allow_comment=1, a
 	# 		print("Response ", j)
 
 
-def upload_to_tiktok(video_file, session, progress_cb=None):
+def upload_to_tiktok(video_file, session, progress_cb=None, file_type="video"):
 	url = "https://www.tiktok.com/api/v1/video/upload/auth/?aid=1988"
 	r = session.get(url)
 	if not assert_success(url, r):
@@ -498,7 +571,7 @@ def upload_to_tiktok(video_file, session, progress_cb=None):
 	with open(video_path, "rb") as f:
 		video_content = f.read()
 	file_size = len(video_content)
-	url = f"https://www.tiktok.com/top/v1?Action=ApplyUploadInner&Version=2020-11-19&SpaceName=tiktok&FileType=video&IsInner=1&FileSize={file_size}&s=g158iqx8434"
+	url = f"https://www.tiktok.com/top/v1?Action=ApplyUploadInner&Version=2020-11-19&SpaceName=tiktok&FileType={file_type}&IsInner=1&FileSize={file_size}&s=g158iqx8434"
 
 	r = session.get(url, auth=aws_auth)
 	if not assert_success(url, r):
@@ -538,6 +611,152 @@ def upload_to_tiktok(video_file, session, progress_cb=None):
 	return video_id, session_key, upload_id, crcs, upload_host, store_uri, video_auth, aws_auth
 
 
+def upload_photo_post(session_user, image_files, title, allow_comment=1, visibility_type=0, proxy=None, progress_cb=None):
+	"""BETA / EXPERIMENTAL — photo (carousel) posts use a completely
+	different TikTok API surface than video posts, and nothing in this
+	project has ever exercised it against a real account. This mirrors
+	upload_video()'s session/signature/publish plumbing as closely as
+	possible and reuses the same chunked-upload helper (upload_to_tiktok)
+	per image with file_type="image", but the publish payload shape
+	(post_type=2 / image_post_info) is a best-effort guess, not a verified
+	contract. If TikTok rejects it, that will show up as a clear failure
+	message here (and in the Logs output) rather than a silent no-op —
+	it will NOT partially post or corrupt an account's session.
+	"""
+	from tiktok_uploader.cookies import load_user_agent_from_file, save_user_agent_to_file
+
+	def _report(stage, percent=None):
+		if progress_cb:
+			progress_cb(stage, percent)
+
+	cookie_filename = f"tiktok_session-{session_user}"
+	user_agent = load_user_agent_from_file(cookie_filename)
+	if not user_agent:
+		try:
+			user_agent = UserAgent().random
+		except FakeUserAgentError:
+			user_agent = _UA
+		save_user_agent_to_file(user_agent, cookie_filename)
+
+	cookies = load_cookies_from_file(cookie_filename)
+	session_id = next((c["value"] for c in cookies if c["name"] == 'sessionid'), None)
+	dc_id = next((c["value"] for c in cookies if c["name"] == 'tt-target-idc'), None)
+	if not session_id:
+		eprint("No cookie with Tiktok session id found: use login to save session id")
+		return False
+	dc_id = dc_id or "useast2a"
+
+	if len(title) > 2200:
+		print("[-] The title has to be less than 2200 characters")
+		return False
+	if not (2 <= len(image_files) <= 35):
+		print("[-] Photo posts need between 2 and 35 images")
+		return False
+
+	session = requests.Session()
+	session.cookies.set("sessionid", session_id, domain=".tiktok.com")
+	session.cookies.set("tt-target-idc", dc_id, domain=".tiktok.com")
+	session.verify = True
+	session.headers.update({"User-Agent": user_agent, "Accept": "application/json, text/plain, */*"})
+	if proxy:
+		session.proxies = {"http": proxy, "https": proxy}
+
+	_report("Creating TikTok project…", 0)
+	creation_id = generate_random_string(21, True)
+	project_url = f"https://www.tiktok.com/api/v1/web/project/create/?creation_id={creation_id}&type=2&aid=1988"
+	r = session.post(project_url)
+	if not assert_success(project_url, r):
+		return False
+	project_id = r.json().get("project", {}).get("project_id")
+
+	images = []
+	for idx, img_path in enumerate(image_files):
+		_report(f"Uploading image {idx + 1}/{len(image_files)}…", round(idx / len(image_files) * 100, 1))
+		try:
+			result = upload_to_tiktok(img_path, session, file_type="image")
+			if not result:
+				print(f"[-] Failed to upload image {idx + 1}")
+				return False
+			image_id, session_key, upload_id, crcs, upload_host, store_uri, image_auth, aws_auth = result
+		except Exception as e:
+			print(f"[-] Failed to upload image {idx + 1}: {e}")
+			return False
+
+		finish_url = f"https://{upload_host}/{store_uri}?uploadID={upload_id}&phase=finish&uploadmode=part"
+		headers = {"Authorization": image_auth, "Content-Type": "text/plain;charset=UTF-8"}
+		data = ",".join([f"{i + 1}:{crcs[i]}" for i in range(len(crcs))])
+		r = session.post(finish_url, headers=headers, data=data)
+		if not assert_success(finish_url, r):
+			return False
+
+		commit_url = "https://www.tiktok.com/top/v1?Action=CommitUploadInner&Version=2020-11-19&SpaceName=tiktok"
+		commit_data = '{"SessionKey":"' + session_key + '","Functions":[{"name":"GetMeta"}]}'
+		r = session.post(commit_url, auth=aws_auth, data=commit_data)
+		if not assert_success(commit_url, r):
+			return False
+
+		images.append({"image_id": image_id})
+
+	markup_text, text_extra = convert_tags(title, session, user_agent)
+
+	_report("Publishing photo post…", None)
+	mstoken = session.cookies.get("msToken")
+	js_path = os.path.join(os.path.dirname(__file__), "tiktok-signature", "browser.js")
+	sig_url = f"https://www.tiktok.com/api/v1/web/project/post/?app_name=tiktok_web&channel=tiktok_web&device_platform=web&aid=1988&msToken={mstoken}"
+	signatures = subprocess_jsvmp(js_path, user_agent, sig_url)
+	if signatures is None:
+		print("[-] Failed to generate signatures")
+		return False
+	try:
+		tt_output = json.loads(signatures)["data"]
+	except (json.JSONDecodeError, KeyError) as e:
+		print(f"[-] Failed to parse signature data: {e}")
+		return False
+
+	project_post_dict = {
+		"app_name": "tiktok_web", "channel": "tiktok_web", "device_platform": "web", "aid": 1988,
+		"msToken": mstoken, "X-Bogus": tt_output["x-bogus"], "_signature": tt_output["signature"],
+	}
+	data = {
+		"post_common_info": {"creation_id": creation_id, "enter_post_page_from": 1, "post_type": 2},
+		"feature_common_info_list": [{
+			"geofencing_regions": [], "playlist_name": "", "playlist_id": "",
+			"tcm_params": "{\"commerce_toggle_info\":{}}", "sound_exemption": 0, "anchors": [],
+			"vedit_common_info": {"draft": "", "video_id": ""},
+			"privacy_setting_info": {
+				"visibility_type": visibility_type, "allow_duet": 0, "allow_stitch": 0,
+				"allow_comment": allow_comment,
+			},
+		}],
+		"single_post_req_list": [{
+			"batch_index": 0, "is_long_video": 0,
+			"single_post_feature_info": {
+				"text": title, "text_extra": text_extra, "markup_text": markup_text,
+				"music_info": {}, "poster_delay": 0,
+				"image_post_info": {"images": images},
+			},
+		}],
+	}
+	url = "https://www.tiktok.com/tiktok/web/project/post/v1/"
+	headers = {"content-type": "application/json", "user-agent": user_agent}
+	r = session.request("POST", url, params=project_post_dict, data=json.dumps(data), headers=headers)
+	if not assertSuccess(url, r):
+		print("[-] Photo post publish failed (Beta/experimental endpoint — this is the expected way it "
+		      "fails if TikTok's actual photo-post payload shape differs from this guess).")
+		printError(url, r)
+		return False
+
+	try:
+		body = r.json()
+	except Exception:
+		body = {}
+	if body.get("status_code") == 0:
+		print("Photo post published successfully.")
+		_report("Published", 100)
+		return True
+	print("[-] Photo post publish returned a non-zero status_code — see raw output above.")
+	printError(url, r)
+	return False
 
 
 if __name__ == "__main__":

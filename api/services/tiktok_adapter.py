@@ -25,8 +25,13 @@ def perform_upload(
     ai_label: int = 0,
     proxy: str = "",
     progress_cb=None,
+    cover_ms: int = 0,
+    result_info: dict = None,
 ) -> bool:
     """Delegate to the underlying uploader. Returns True on success.
+
+    `result_info`, if passed, is filled in-place with best-effort (Beta,
+    unverified) post_url/stats on success — see tiktok.py:_try_fill_post_info.
 
     Note: schedule_time is deliberately 0 here — the new scheduler handles
     time-based dispatch on our side, replacing TikTok's unreliable
@@ -46,13 +51,15 @@ def perform_upload(
         ai_label,
         proxy,
         progress_cb=progress_cb,
+        cover_ms=cover_ms,
+        result_info=result_info,
     )
     # upload_video returns True on success, False on most failure paths.
     return bool(result)
 
 
 def upload_from_options(
-    username: str, video_path: str, title: str, options: dict[str, Any], progress_cb=None
+    username: str, video_path: str, title: str, options: dict[str, Any], progress_cb=None, result_info: dict = None
 ) -> bool:
     """Convenience: fan out an options dict into perform_upload kwargs."""
     return perform_upload(
@@ -68,4 +75,6 @@ def upload_from_options(
         ai_label=int(options.get("ai_label", 0)),
         proxy=str(options.get("proxy", "")),
         progress_cb=progress_cb,
+        cover_ms=int(options.get("cover_ms") or 0),
+        result_info=result_info,
     )

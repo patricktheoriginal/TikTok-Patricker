@@ -6,6 +6,21 @@ import subprocess, threading, os
 
 WITH_PROXIES = False
 
+# Real, testable "mobile" login path: Chrome's DevTools mobile emulation
+# (viewport + touch + this UA) makes TikTok serve its mobile web experience.
+# This is NOT the native TikTok app's private protocol (X-Gorgon/X-Khronos
+# signing baked into the compiled app) — that can't be reproduced without
+# capturing real app traffic, which this project has no way to do. Mobile web
+# is a genuine, verifiable alternative fingerprint instead.
+MOBILE_USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+)
+MOBILE_EMULATION = {
+    "deviceMetrics": {"width": 390, "height": 844, "pixelRatio": 3},
+    "userAgent": MOBILE_USER_AGENT,
+}
+
 
 def _get_chrome_major_version() -> int:
     """Detect the major version of the system-installed Chrome/Chromium so
@@ -29,13 +44,17 @@ class Browser:
     __instance = None
 
     @staticmethod
-    def get():
+    def get(mobile: bool = False):
         # print("Browser.getBrowser() called")
+        if Browser.__instance is not None and Browser.__instance.mobile != mobile:
+            # Existing instance is the wrong device mode — recreate rather
+            # than silently reusing a desktop session for a mobile request.
+            Browser.reset()
         if Browser.__instance is None:
             with threading.Lock():
                 if Browser.__instance is None:
                     # print("Creating new browser instance due to no instance found")
-                    Browser.__instance = Browser()
+                    Browser.__instance = Browser(mobile=mobile)
         return Browser.__instance
 
     @staticmethod
@@ -50,18 +69,24 @@ class Browser:
                 pass
             Browser.__instance = None
 
-    def __init__(self):
+    def __init__(self, mobile: bool = False):
         if Browser.__instance is not None:
             raise Exception("This class is a singleton!")
         else:
             Browser.__instance = self
+        self.mobile = mobile
         self.user_agent = ""
         options = uc.ChromeOptions()
         # Proxies not supported on login.
         # if WITH_PROXIES:
         #     options.add_argument('--proxy-server={}'.format(PROXIES[0]))
+        if mobile:
+            options.add_experimental_option("mobileEmulation", MOBILE_EMULATION)
         self._driver = uc.Chrome(options=options, version_main=_get_chrome_major_version())
-        self.with_random_user_agent()
+        if mobile:
+            self.user_agent = MOBILE_USER_AGENT
+        else:
+            self.with_random_user_agent()
 
     def with_random_user_agent(self, fallback=None):
         """Set random user agent.

@@ -45,18 +45,31 @@ It also still ships the original flag-based CLI, unchanged, for anyone who prefe
 
 - **Fast uploads** — direct API calls, no Selenium clicking through the TikTok UI.
 - **Bulk upload** — pick several accounts, drop one video (or paste one YouTube link), post to all of them. The video is only downloaded/watermarked/scored with music **once** and shared across accounts, not re-processed per account.
+- **Queue upload** — drop several videos for *one* account and they post one after another, each with its own progress row and log entry — no need to submit the form repeatedly.
 - **Live progress, not a spinner** — every upload streams real stage-by-stage progress (downloading, watermarking, transferring, publishing) with an actual percentage, over Server-Sent Events.
 - **Watermarking** — optionally burn a text watermark into the bottom-right corner before upload, per upload or per batch.
 - **Background music** — drop audio files into `MusicDir/` and pick one to replace a clip's original audio track before it goes out, looped/trimmed to fit.
-- **Full upload history** — every immediate/bulk upload (not just scheduled ones) is logged permanently: account, status, final message, and the *complete captured output* of the underlying uploader, browsable and filterable on the Logs page.
+- **Cover frame picker** — scrub the video preview and pick which frame TikTok uses as the cover/thumbnail, instead of leaving it to chance.
+- **Drafts** — save a caption + video/YouTube link + options without posting, come back later, load it straight back into the Upload form.
+- **Repost** — one click on any past upload in the Logs page re-posts the same video (already kept in the library) to the same or a different account.
+- **Local hashtag suggestions** — chips under the caption box, ranked by how often you've used each hashtag in past captions (weighted toward the ones that actually succeeded) — no external/trending API involved.
+- **Full upload history** — every immediate/bulk/queued upload (not just scheduled ones) is logged permanently: account, status, final message, and the *complete captured output* of the underlying uploader, browsable and filterable on the Logs page.
 - **Settings page** — at-a-glance system health (ffmpeg, Node.js, whether the scheduler process is actually alive) and default upload options that pre-fill the Upload form.
 - **Scheduling** — queue an upload for up to 10 days out; a separate scheduler service polls and posts it, with retry on transient failure.
 - **YouTube → TikTok** — paste a YouTube (or Shorts) URL instead of a local file; it's downloaded via `yt-dlp` and re-uploaded.
 - **Multi-account session hygiene** — each account keeps a stable browser fingerprint (User-Agent) across every upload instead of randomizing per request, which is what real sessions look like.
-- **Two ways to log in** — the original CLI flow (opens a real Chrome window you log into by hand), or an in-browser virtual-machine login (noVNC) from the web UI, for boxes without a local display.
+- **Two ways to log in** — the original CLI flow (opens a real Chrome window you log into by hand), or an in-browser virtual-machine login (noVNC) from the web UI, for boxes without a local display. The CLI flow also supports a mobile-emulated (Android Chrome) session via `-m` — see [Beta features](#beta--experimental-features).
 - **Video library** — browse everything in `VideosDirPath/` with real thumbnails and durations (via `ffmpeg`/`ffprobe`), click to preview.
 - **Hashtags & mentions that actually work** — `#tag` and `@user` in captions are sent as real TikTok entities, not plain text.
 - **Responsive UI** — the control panel works down to phone-width, with a proper off-canvas nav drawer, not just a squished desktop layout.
+
+### Beta / experimental features
+
+These ship because they're genuinely useful when they work, but — unlike everything above — they're not verified against a real TikTok account by this project, because doing so safely wasn't possible here. They fail loudly (clear error + full raw output on the Logs page) instead of pretending to succeed:
+
+- **Photo/carousel posts** — post 2-35 images as a single TikTok photo post. Modeled on the video upload flow's request shape; TikTok's actual photo-post API isn't documented anywhere and this project has never exercised it against a live account.
+- **Post analytics** — after a successful publish, a best-effort call tries to pull view/like/comment counts and the public post URL. The endpoint it calls is the shape commonly used by TikTok-scraping tools, not something this project has confirmed — if TikTok's response doesn't match, you'll just see "stats unavailable" and the upload itself is unaffected either way.
+- **Mobile-web login** (`python cli.py login -n name -m`) — logs in with a Chrome DevTools-emulated Android/mobile viewport + UA instead of desktop, so TikTok serves its mobile web experience. This is a real, testable alternate fingerprint — **not** the native TikTok app's private protocol, which relies on a compiled signing algorithm (X-Gorgon/X-Khronos) that can't be reproduced without capturing real app traffic.
 
 ## Architecture
 
@@ -158,9 +171,11 @@ Note: without Docker, the "Add via browser" (noVNC) login option won't work — 
 
 ```bash
 python3 cli.py login -n my_account
+# or, for a mobile-web (Beta) session instead of desktop:
+python3 cli.py login -n my_account -m
 ```
 
-Opens a real Chrome window. Log into TikTok by hand; the session is captured and saved automatically once detected.
+Opens a real Chrome window (mobile-emulated with `-m`). Log into TikTok by hand; the session is captured and saved automatically once detected.
 
 ### 2. Upload — CLI
 
@@ -217,8 +232,8 @@ Tiktok-Patricker/
 ├── config.txt                 # App configuration
 ├── api/                       # FastAPI backend
 │   ├── main.py
-│   ├── models.py                accounts, schedules, upload logs, settings, login sessions
-│   ├── routers/                 accounts, uploads, schedules, logs, settings, videos, music, login
+│   ├── models.py                accounts, schedules, upload logs, drafts, settings, login sessions
+│   ├── routers/                 accounts, uploads, drafts, photo (Beta), schedules, logs, settings, videos, music, login
 │   └── services/                 job progress, output capture, watermarking, music mixing,
 │                                  thumbnails, tiktok/youtube adapters
 ├── webapp/                    # React + Vite + Tailwind control panel

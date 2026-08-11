@@ -45,18 +45,31 @@ Project vẫn giữ nguyên CLI dạng flag gốc, không đổi gì, cho ai th�
 
 - **Đăng nhanh** — gọi API trực tiếp, không phải Selenium click qua giao diện TikTok.
 - **Upload hàng loạt** — chọn nhiều tài khoản, thả 1 video (hoặc dán 1 link YouTube), đăng lên tất cả cùng lúc. Video chỉ tải/gắn watermark/ghép nhạc **đúng 1 lần**, dùng chung cho mọi tài khoản, không xử lý lặp lại.
+- **Upload theo hàng chờ (queue)** — thả nhiều video cho *1* tài khoản, đăng lần lượt từng cái, mỗi video có dòng tiến độ và log riêng — khỏi phải submit form nhiều lần.
 - **Tiến độ thật, không phải icon xoay xoay** — mỗi lần upload stream tiến độ thật theo từng giai đoạn (đang tải, đang gắn watermark, đang truyền file, đang đăng) kèm % thật, qua Server-Sent Events.
 - **Watermark** — tuỳ chọn gắn chữ watermark vào góc dưới phải trước khi đăng, áp dụng cho từng lần đăng hoặc cả batch.
 - **Nhạc nền** — thả file nhạc vào `MusicDir/`, chọn 1 bài để thay audio gốc của video trước khi đăng, tự động lặp/cắt cho vừa độ dài video.
-- **Lịch sử đăng đầy đủ** — mọi lần upload ngay/hàng loạt (không chỉ riêng lịch hẹn) đều được ghi lại vĩnh viễn: tài khoản, trạng thái, message cuối, và *toàn bộ output* của quá trình upload, xem và lọc được ở trang Logs.
+- **Chọn khung hình bìa (cover)** — kéo thanh trượt trên preview video để chọn khung hình nào làm ảnh bìa/thumbnail trên TikTok, không để TikTok tự chọn ngẫu nhiên.
+- **Bản nháp (Drafts)** — lưu caption + video/link YouTube + tuỳ chọn mà chưa đăng, quay lại sau, nạp thẳng vào lại form Upload.
+- **Đăng lại (Repost)** — bấm 1 nút trên 1 dòng log cũ ở trang Logs để đăng lại đúng video đó (đã giữ sẵn trong thư viện) cho cùng tài khoản hoặc tài khoản khác.
+- **Gợi ý hashtag cục bộ** — chip hiện dưới ô caption, xếp hạng theo tần suất bạn đã dùng hashtag đó trong các caption trước (ưu tiên những cái đã đăng thành công) — không gọi API trending bên ngoài nào cả.
+- **Lịch sử đăng đầy đủ** — mọi lần upload ngay/hàng loạt/hàng chờ (không chỉ riêng lịch hẹn) đều được ghi lại vĩnh viễn: tài khoản, trạng thái, message cuối, và *toàn bộ output* của quá trình upload, xem và lọc được ở trang Logs.
 - **Trang Settings** — xem nhanh tình trạng hệ thống (ffmpeg, Node.js, scheduler có đang chạy thật không) và đặt tuỳ chọn mặc định cho lần upload sau.
 - **Lên lịch đăng** — hẹn giờ đăng xa tới 10 ngày; 1 service scheduler riêng biệt poll và tự đăng, có retry khi lỗi tạm thời.
 - **YouTube → TikTok** — dán link YouTube (hoặc Shorts) thay vì file local; tải bằng `yt-dlp` rồi đăng lại.
 - **Giữ đúng "danh tính" trình duyệt cho từng tài khoản** — mỗi tài khoản dùng cố định 1 User-Agent xuyên suốt mọi lần đăng thay vì random mỗi lần, giống hành vi của 1 phiên đăng nhập thật.
-- **2 cách đăng nhập** — CLI gốc (mở cửa sổ Chrome thật để bạn đăng nhập tay), hoặc đăng nhập qua trình duyệt ảo (noVNC) ngay trên web UI, dành cho máy không có màn hình.
+- **2 cách đăng nhập** — CLI gốc (mở cửa sổ Chrome thật để bạn đăng nhập tay), hoặc đăng nhập qua trình duyệt ảo (noVNC) ngay trên web UI, dành cho máy không có màn hình. Luồng CLI còn hỗ trợ phiên giả lập điện thoại (`-m`) — xem [Tính năng Beta](#tính-năng-beta--thử-nghiệm).
 - **Thư viện video** — xem toàn bộ file trong `VideosDirPath/` kèm thumbnail và thời lượng thật (qua `ffmpeg`/`ffprobe`), bấm để xem trước.
 - **Hashtag & mention hoạt động thật** — `#tag` và `@user` trong caption được gửi thành thực thể TikTok thật, không phải chữ thường.
 - **Giao diện responsive** — dùng được tới màn hình điện thoại, có drawer nav riêng cho mobile, không chỉ co nhỏ layout desktop.
+
+### Tính năng Beta / thử nghiệm
+
+Những tính năng này vẫn được đưa vào vì rất hữu ích khi chạy đúng, nhưng — khác với mọi thứ ở trên — chưa được kiểm chứng trên tài khoản TikTok thật, vì việc kiểm chứng an toàn nằm ngoài khả năng thực hiện ở đây. Chúng thất bại rõ ràng (báo lỗi cụ thể + toàn bộ output thô ở trang Logs) chứ không giả vờ thành công:
+
+- **Đăng ảnh (photo/carousel)** — đăng 2-35 ảnh thành 1 bài đăng dạng ảnh trên TikTok. Được xây dựa theo cấu trúc của luồng upload video; API đăng ảnh thật của TikTok không có tài liệu công khai và project này chưa từng chạy thử trên tài khoản thật.
+- **Thống kê bài đăng (analytics)** — sau khi đăng thành công, có 1 lệnh gọi best-effort để lấy số view/like/comment và link bài đăng công khai. Endpoint dùng ở đây là dạng phổ biến trong các tool scrape TikTok, chưa được project này xác nhận chính thức — nếu TikTok trả về khác kỳ vọng, bạn sẽ chỉ thấy "stats unavailable", không ảnh hưởng gì tới bản thân lần đăng.
+- **Đăng nhập mobile-web** (`python cli.py login -n ten_tai_khoan -m`) — đăng nhập với Chrome giả lập viewport + User-Agent Android/mobile qua DevTools thay vì desktop, để TikTok phục vụ bản mobile web. Đây là 1 "danh tính" thay thế thật, kiểm chứng được — **không phải** giao thức riêng của app TikTok gốc, vốn dùng thuật toán ký (X-Gorgon/X-Khronos) biên dịch sẵn mà không thể tái tạo nếu không bắt được traffic thật từ app.
 
 ## Kiến trúc
 
@@ -158,9 +171,11 @@ Lưu ý: không có Docker thì nút "Add via browser" (noVNC) sẽ không dùng
 
 ```bash
 python3 cli.py login -n ten_tai_khoan
+# hoặc, dùng phiên mobile-web (Beta) thay vì desktop:
+python3 cli.py login -n ten_tai_khoan -m
 ```
 
-Mở 1 cửa sổ Chrome thật. Đăng nhập TikTok bằng tay; session được tự động lưu lại khi phát hiện đăng nhập thành công.
+Mở 1 cửa sổ Chrome thật (giả lập mobile nếu dùng `-m`). Đăng nhập TikTok bằng tay; session được tự động lưu lại khi phát hiện đăng nhập thành công.
 
 ### 2. Upload — qua CLI
 
@@ -217,8 +232,8 @@ Tiktok-Patricker/
 ├── config.txt                 # Cấu hình app
 ├── api/                       # Backend FastAPI
 │   ├── main.py
-│   ├── models.py                accounts, schedules, upload logs, settings, login sessions
-│   ├── routers/                 accounts, uploads, schedules, logs, settings, videos, music, login
+│   ├── models.py                accounts, schedules, upload logs, drafts, settings, login sessions
+│   ├── routers/                 accounts, uploads, drafts, photo (Beta), schedules, logs, settings, videos, music, login
 │   └── services/                 job progress, output capture, watermark, ghép nhạc,
 │                                  thumbnail, adapter tiktok/youtube
 ├── webapp/                    # Control panel React + Vite + Tailwind

@@ -1,10 +1,11 @@
 import { NavLink } from "react-router-dom";
-import { Users, UploadCloud, Calendar, Film, LogIn, ScrollText, Settings as SettingsIcon, X } from "lucide-react";
+import { Users, UploadCloud, Calendar, Film, LogIn, ScrollText, Settings as SettingsIcon, X, FileEdit } from "lucide-react";
 import clsx from "clsx";
 
 const items = [
   { to: "/accounts", label: "Accounts", icon: Users },
   { to: "/upload", label: "Upload", icon: UploadCloud },
+  { to: "/drafts", label: "Drafts", icon: FileEdit },
   { to: "/schedules", label: "Schedules", icon: Calendar },
   { to: "/logs", label: "Logs", icon: ScrollText },
   { to: "/videos", label: "Videos", icon: Film },

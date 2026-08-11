@@ -5,28 +5,19 @@ import os
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from api.schemas import VideoFileInfo
-from api.services import thumbnails
+from api.services import thumbnails, video_library
 from tiktok_uploader.Config import Config
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
-
-def _videos_dir() -> str:
-    return os.path.join(os.getcwd(), Config.get().videos_dir)
-
-
-def _safe_path(name: str) -> str:
-    """Rejects path traversal — `name` must resolve to a direct child of
-    videos_dir, matching what list_videos() actually returned."""
-    d = _videos_dir()
-    full = os.path.normpath(os.path.join(d, name))
-    if not full.startswith(os.path.normpath(d) + os.sep) or not os.path.isfile(full):
-        raise HTTPException(status_code=404, detail="video not found")
-    return full
+# Thin aliases — video_library.py is the shared source of truth (also used by
+# uploads.py and drafts.py) so path-traversal handling lives in one place.
+_videos_dir = video_library.videos_dir
+_safe_path = video_library.safe_path
 
 
 @router.get("", response_model=List[VideoFileInfo])
@@ -64,3 +55,19 @@ def get_thumbnail(name: str):
 def stream_video(name: str):
     full = _safe_path(name)
     return FileResponse(full, media_type="video/mp4")
+
+
+@router.post("", response_model=VideoFileInfo, status_code=201)
+async def upload_to_library(video: UploadFile = File(...)):
+    """Save a raw file into the library without posting it anywhere — backs
+    drafts and 'save for later'. Immediate/bulk uploads via /api/uploads also
+    persist here now (see uploads.py) so every uploaded video is repostable."""
+    data = await video.read()
+    name = video_library.save_new_file(data, video.filename or "upload.mp4")
+    st = os.stat(os.path.join(_videos_dir(), name))
+    return VideoFileInfo(
+        name=name,
+        size_bytes=st.st_size,
+        modified_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+        duration_seconds=thumbnails.probe_duration_seconds(_videos_dir(), name),
+    )

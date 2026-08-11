@@ -62,6 +62,26 @@ def load_user_agent_from_file(filename: str, cookies_path=None) -> str | None:
         return f.read().strip() or None
 
 
+def _device_path(filename: str, cookies_path=None) -> str:
+    base = cookies_path or os.path.join(os.getcwd(), Config.get().cookies_dir)
+    return os.path.join(base, filename + ".device")
+
+
+def save_device_to_file(device: str, filename: str, cookies_path=None) -> None:
+    """Record whether this account logged in via desktop or mobile-web
+    emulation — purely informational, shown as a badge in the Accounts UI."""
+    with open(_device_path(filename, cookies_path), "w") as f:
+        f.write(device)
+
+
+def load_device_from_file(filename: str, cookies_path=None) -> str:
+    path = _device_path(filename, cookies_path)
+    if not os.path.exists(path):
+        return "desktop"
+    with open(path, "r") as f:
+        return f.read().strip() or "desktop"
+
+
 def delete_cookies_file(filename: str, cookies_path=None):
     if not cookies_path:
         cookie_path = os.path.join(os.getcwd(), Config.get().cookies_dir, filename + ".cookie")

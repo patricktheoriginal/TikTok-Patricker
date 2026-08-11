@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.db import init_db
-from api.routers import accounts, logs, login, music, schedules, settings, uploads, videos
+from api.routers import accounts, drafts, logs, login, music, photo, schedules, settings, uploads, videos
 from tiktok_uploader.Config import Config
 
 
@@ -62,6 +62,8 @@ def create_app() -> FastAPI:
     app.include_router(login.router)
     app.include_router(logs.router)
     app.include_router(settings.router)
+    app.include_router(drafts.router)
+    app.include_router(photo.router)
     return app
 
 

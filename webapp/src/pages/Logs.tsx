@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Logs, UploadLogListItem } from "../api/client";
-import { ScrollText, X, Trash2, ChevronDown } from "lucide-react";
+import { Accounts, Logs, UploadLogListItem, Uploads } from "../api/client";
+import { ScrollText, X, Trash2, ChevronDown, Repeat, ExternalLink } from "lucide-react";
 import clsx from "clsx";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
@@ -19,11 +19,32 @@ export default function LogsPage() {
   const toast = useToast();
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [selected, setSelected] = useState<UploadLogListItem | null>(null);
+  const [repostRow, setRepostRow] = useState<UploadLogListItem | null>(null);
+  const [repostUsername, setRepostUsername] = useState("");
 
   const { data, isLoading } = useQuery({
     queryKey: ["logs", statusFilter],
     queryFn: () => Logs.list({ status: statusFilter || undefined, limit: 100 }),
     refetchInterval: 5000,
+  });
+
+  const { data: accounts } = useQuery({ queryKey: ["accounts"], queryFn: Accounts.list });
+
+  const repostMut = useMutation({
+    mutationFn: () =>
+      Uploads.library({
+        username: repostUsername,
+        title: repostRow!.title,
+        video_name: repostRow!.video_name!,
+        options: {},
+      }),
+    onSuccess: () => {
+      toast.push("success", `Reposting to ${repostUsername} — check the top of Logs shortly.`);
+      setRepostRow(null);
+      setRepostUsername("");
+      qc.invalidateQueries({ queryKey: ["logs"] });
+    },
+    onError: (e: any) => toast.push("error", e?.response?.data?.detail ?? e.message),
   });
 
   const { data: detail } = useQuery({
@@ -117,8 +138,27 @@ export default function LogsPage() {
                       {row.message}
                     </div>
                   )}
+                  {row.post_url && (
+                    <a
+                      href={row.post_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={e => e.stopPropagation()}
+                      className="text-xs text-cyan-400 hover:text-cyan-300 mt-1 inline-flex items-center gap-1"
+                    >
+                      <ExternalLink size={11} /> View post
+                    </a>
+                  )}
                 </td>
-                <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
+                <td className="p-3 text-right space-x-3" onClick={e => e.stopPropagation()}>
+                  {row.video_name && (
+                    <button
+                      className="text-xs text-cyan-400 hover:text-cyan-300"
+                      onClick={() => { setRepostRow(row); setRepostUsername(""); }}
+                    >
+                      <Repeat size={14} className="inline" /> Repost
+                    </button>
+                  )}
                   <button
                     className="text-xs text-brand-400 hover:text-brand-300"
                     onClick={() => deleteMut.mutate(row.id)}
@@ -163,6 +203,44 @@ export default function LogsPage() {
             <pre className="flex-1 overflow-auto rounded-lg bg-black/50 border border-tiktok-border p-3 text-xs text-tiktok-muted whitespace-pre-wrap font-mono">
               {detail?.output || "Loading…"}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {repostRow && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-8"
+          onClick={() => setRepostRow(null)}
+        >
+          <div className="card max-w-sm w-full" onClick={e => e.stopPropagation()}>
+            <h3 className="font-semibold text-white mb-1">Repost</h3>
+            <p className="text-xs text-tiktok-muted mb-3 truncate">
+              {repostRow.video_name} · "{repostRow.title}"
+            </p>
+            <label className="label">To account</label>
+            <select
+              className="input"
+              value={repostUsername}
+              onChange={e => setRepostUsername(e.target.value)}
+            >
+              <option value="">Select an account…</option>
+              {(accounts ?? []).filter(a => a.has_valid_session).map(a => (
+                <option key={a.id} value={a.username}>{a.username}</option>
+              ))}
+            </select>
+            <div className="flex justify-end gap-2 mt-4">
+              <button type="button" className="btn-secondary" onClick={() => setRepostRow(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!repostUsername || repostMut.isPending}
+                onClick={() => repostMut.mutate()}
+              >
+                {repostMut.isPending ? "Reposting…" : "Repost now"}
+              </button>
+            </div>
           </div>
         </div>
       )}

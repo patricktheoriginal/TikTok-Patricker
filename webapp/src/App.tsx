@@ -10,6 +10,7 @@ import LoginPage from "./pages/Login";
 import VideosPage from "./pages/Videos";
 import LogsPage from "./pages/Logs";
 import SettingsPage from "./pages/Settings";
+import DraftsPage from "./pages/Drafts";
 
 function AnimatedRoutes() {
   const location = useLocation();
@@ -19,6 +20,7 @@ function AnimatedRoutes() {
         <Route path="/" element={<Navigate to="/accounts" replace />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/upload" element={<UploadPage />} />
+        <Route path="/drafts" element={<DraftsPage />} />
         <Route path="/schedules" element={<SchedulesPage />} />
         <Route path="/logs" element={<LogsPage />} />
         <Route path="/login" element={<LoginPage />} />

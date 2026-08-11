@@ -11,6 +11,7 @@ export interface Account {
   display_name: string | null;
   cookie_path: string;
   has_valid_session: boolean;
+  device: "desktop" | "mobile";
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -99,7 +100,64 @@ export const Uploads = {
     }).then(r => r.data),
   bulkYoutube: (payload: unknown) =>
     api.post<{ jobs: Record<string, string> }>("/uploads/bulk/youtube", payload).then(r => r.data),
+  // Video already in the library (VideosDirPath) — no bytes to send. Backs
+  // repost (Logs page) and "upload from draft".
+  library: (payload: { username: string; title: string; video_name: string; options: unknown }) =>
+    api.post<{ job_id: string }>("/uploads/library", payload).then(r => r.data),
+  // Several local files, one account, uploaded one after another.
+  queueFile: (fd: FormData, onUploadProgress?: (percent: number) => void) =>
+    api.post<{ jobs: Record<string, string> }>("/uploads/queue/file", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+      onUploadProgress: evt => {
+        if (onUploadProgress && evt.total) {
+          onUploadProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      },
+    }).then(r => r.data),
   jobEventsUrl: (jobId: string) => `/api/uploads/jobs/${jobId}/events`,
+};
+
+export const Photo = {
+  // BETA: see tiktok_uploader/tiktok.py:upload_photo_post — unverified endpoint.
+  upload: (fd: FormData) =>
+    api.post<{ job_id: string }>("/photo", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }).then(r => r.data),
+  jobEventsUrl: (jobId: string) => `/api/uploads/jobs/${jobId}/events`,
+};
+
+export interface Draft {
+  id: number;
+  username: string | null;
+  title: string;
+  source_type: "library" | "youtube";
+  source_ref: string;
+  options_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const Drafts = {
+  list: () => api.get<Draft[]>("/drafts").then(r => r.data),
+  get: (id: number) => api.get<Draft>(`/drafts/${id}`).then(r => r.data),
+  create: (payload: {
+    username?: string | null;
+    title: string;
+    source_type: "library" | "youtube";
+    source_ref: string;
+    options: unknown;
+  }) => api.post<Draft>("/drafts", payload).then(r => r.data),
+  remove: (id: number) => api.delete(`/drafts/${id}`),
+};
+
+export const VideoLibrary = {
+  upload: (file: File) => {
+    const fd = new FormData();
+    fd.append("video", file);
+    return api.post<VideoFile>("/videos", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }).then(r => r.data);
+  },
 };
 
 export const Login = {
@@ -124,19 +182,22 @@ export interface UploadLogListItem {
   id: number;
   job_id: string;
   username: string;
-  source_type: "local" | "youtube";
+  source_type: "local" | "youtube" | "photo";
   source_ref: string;
   title: string;
   is_bulk: boolean;
   status: "running" | "succeeded" | "failed";
   stage: string;
   message: string | null;
+  video_name: string | null;
+  post_url: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export interface UploadLogDetail extends UploadLogListItem {
   output: string;
+  stats_json: string | null;
 }
 
 export const Logs = {
@@ -144,6 +205,8 @@ export const Logs = {
     api.get<UploadLogListItem[]>("/logs", { params }).then(r => r.data),
   get: (id: number) => api.get<UploadLogDetail>(`/logs/${id}`).then(r => r.data),
   remove: (id: number) => api.delete(`/logs/${id}`),
+  suggestHashtags: (limit = 12) =>
+    api.get<{ hashtags: string[] }>("/logs/hashtags/suggestions", { params: { limit } }).then(r => r.data.hashtags),
 };
 
 export interface SystemStatus {

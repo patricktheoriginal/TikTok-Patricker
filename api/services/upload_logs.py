@@ -11,7 +11,13 @@ from api.models import UploadLog
 
 
 def create_log(
-    job_id: str, username: str, source_type: str, source_ref: str, title: str, is_bulk: bool = False
+    job_id: str,
+    username: str,
+    source_type: str,
+    source_ref: str,
+    title: str,
+    is_bulk: bool = False,
+    video_name: Optional[str] = None,
 ) -> int:
     with Session(engine) as s:
         row = UploadLog(
@@ -21,6 +27,7 @@ def create_log(
             source_ref=source_ref,
             title=title,
             is_bulk=is_bulk,
+            video_name=video_name,
         )
         s.add(row)
         s.commit()
@@ -28,7 +35,24 @@ def create_log(
         return row.id
 
 
-def finish_log(log_id: int, status: str, stage: str, message: Optional[str], output: str) -> None:
+def set_video_name(log_id: int, video_name: str) -> None:
+    with Session(engine) as s:
+        row = s.get(UploadLog, log_id)
+        if not row:
+            return
+        row.video_name = video_name
+        s.add(row)
+        s.commit()
+
+
+def finish_log(
+    log_id: int,
+    status: str,
+    stage: str,
+    message: Optional[str],
+    output: str,
+    post_url: Optional[str] = None,
+) -> None:
     with Session(engine) as s:
         row = s.get(UploadLog, log_id)
         if not row:
@@ -37,6 +61,8 @@ def finish_log(log_id: int, status: str, stage: str, message: Optional[str], out
         row.stage = stage
         row.message = message
         row.output = output
+        if post_url:
+            row.post_url = post_url
         row.updated_at = now_utc()
         s.add(row)
         s.commit()

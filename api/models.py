@@ -21,6 +21,9 @@ class Account(SQLModel, table=True):
     display_name: Optional[str] = Field(default=None, max_length=128)
     cookie_path: str  # absolute path to tiktok_session-{username}.cookie
     has_valid_session: bool = Field(default=True)
+    # 'desktop' | 'mobile' — which UA/emulation the login session used. Purely
+    # informational (drives a badge in the UI); upload behavior is identical.
+    device: str = Field(default="desktop", max_length=16)
     created_at: datetime = Field(default_factory=now_utc)
     updated_at: datetime = Field(default_factory=now_utc)
     last_used_at: Optional[datetime] = Field(default=None)
@@ -75,6 +78,37 @@ class UploadLog(SQLModel, table=True):
     stage: str = Field(default="Queued…")
     message: Optional[str] = Field(default=None)
     output: str = Field(default="")  # captured stdout from the underlying uploader
+
+    # Filename in VideosDirPath backing this upload (post-effects source, not
+    # the watermarked/scored temp) — set when the source video is persisted
+    # to the library, which enables "repost" and drafts. None for logs written
+    # before this field existed, or for uploads whose source no longer exists.
+    video_name: Optional[str] = Field(default=None, max_length=255)
+
+    # Best-effort, filled in only after a successful publish. Both are
+    # unverified/experimental — see api/services/stats.py.
+    post_url: Optional[str] = Field(default=None, max_length=512)
+    stats_json: Optional[str] = Field(default=None)
+
+    created_at: datetime = Field(default_factory=now_utc, index=True)
+    updated_at: datetime = Field(default_factory=now_utc)
+
+
+# ---------- drafts (saved, not-yet-uploaded) ---------------------------------
+
+class UploadDraft(SQLModel, table=True):
+    __tablename__ = "upload_drafts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    username: Optional[str] = Field(default=None, max_length=128)
+    title: str = Field(default="", max_length=2200)
+
+    # 'library' = source_ref is a filename already in VideosDirPath.
+    # 'youtube' = source_ref is a YouTube URL.
+    source_type: str = Field(max_length=16)
+    source_ref: str
+
+    options_json: str = Field(default="{}")
 
     created_at: datetime = Field(default_factory=now_utc, index=True)
     updated_at: datetime = Field(default_factory=now_utc)
