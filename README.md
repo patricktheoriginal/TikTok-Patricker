@@ -1,5 +1,7 @@
 # Tiktok Patricker
 
+<p align="center"><strong>English</strong> | <a href="README.vi.md">Tiếng Việt</a></p>
+
 <p align="center">
   <img src="docs/screenshots/upload-bulk.png" alt="Tiktok Patricker — bulk upload" width="720">
 </p>
