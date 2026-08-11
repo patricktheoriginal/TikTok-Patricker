@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-tiktok-bg text-tiktok-text;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold
+           transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 focus:ring-offset-tiktok-bg
+           disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply btn bg-brand-500 text-white hover:bg-brand-600;
+  }
+  .btn-secondary {
+    @apply btn bg-tiktok-panel2 text-tiktok-text border border-tiktok-border hover:bg-white/5;
+  }
+  .btn-danger {
+    @apply btn bg-red-600 text-white hover:bg-red-700;
+  }
+  .input {
+    @apply w-full rounded-md border border-tiktok-border bg-tiktok-panel2 px-3 py-2 text-sm text-tiktok-text
+           placeholder:text-tiktok-muted
+           focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500;
+  }
+  .label {
+    @apply block text-xs font-semibold uppercase tracking-wide text-tiktok-muted mb-1.5;
+  }
+  .card {
+    @apply rounded-xl border border-tiktok-border bg-tiktok-panel p-5 shadow-lg shadow-black/20;
+  }
+  .chip {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold;
+  }
+}
