@@ -73,15 +73,19 @@ class Video:
                 self.progress_cb("Downloading from YouTube…", 100)
 
         ydl_opts = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "format": "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best",
             "outtmpl": output_path,
             "merge_output_format": "mp4",
             "quiet": False,
             "no_warnings": False,
-            # The default web client's formats get skipped under YouTube's SABR
-            # streaming rollout ("The page needs to be reloaded" error). The
-            # android/ios clients aren't subject to that restriction.
-            "extractor_args": {"youtube": {"player_client": ["android", "ios"]}},
+            # Try every client and let yt-dlp merge their format lists —
+            # "web" formats get skipped under YouTube's SABR rollout, and
+            # android/ios/tv formats above ~360p require a PO token we don't
+            # provide, so today's real ceiling is whatever's left after all
+            # of those get filtered out (often 360p). Listing all four
+            # maximizes the chance a given video has *something* higher
+            # available without one; it isn't a guarantee of 1080p.
+            "extractor_args": {"youtube": {"player_client": ["web", "android", "ios", "tv"]}},
             # outtmpl is a fixed filename (not per-video), so without this
             # yt-dlp sees the old file, skips the download, and every
             # "new" URL silently reuses whatever video downloaded first.

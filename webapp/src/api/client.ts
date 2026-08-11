@@ -109,3 +109,64 @@ export const Login = {
   cancel: (id: string) => api.delete(`/login/browser/${id}`),
   eventStreamUrl: (id: string) => `/api/login/browser/${id}/events`,
 };
+
+export interface MusicTrack {
+  name: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export const Music = {
+  list: () => api.get<MusicTrack[]>("/music").then(r => r.data),
+};
+
+export interface UploadLogListItem {
+  id: number;
+  job_id: string;
+  username: string;
+  source_type: "local" | "youtube";
+  source_ref: string;
+  title: string;
+  is_bulk: boolean;
+  status: "running" | "succeeded" | "failed";
+  stage: string;
+  message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UploadLogDetail extends UploadLogListItem {
+  output: string;
+}
+
+export const Logs = {
+  list: (params?: { status?: string; username?: string; limit?: number }) =>
+    api.get<UploadLogListItem[]>("/logs", { params }).then(r => r.data),
+  get: (id: number) => api.get<UploadLogDetail>(`/logs/${id}`).then(r => r.data),
+  remove: (id: number) => api.delete(`/logs/${id}`),
+};
+
+export interface SystemStatus {
+  ffmpeg_available: boolean;
+  node_available: boolean;
+  scheduler_last_seen: string | null;
+  cookies_dir: string;
+  videos_dir: string;
+  music_dir: string;
+}
+
+export interface DefaultUploadOptions {
+  allow_comment: 0 | 1;
+  allow_duet: 0 | 1;
+  allow_stitch: 0 | 1;
+  visibility_type: 0 | 1;
+  watermark_text: string | null;
+  music_track: string | null;
+}
+
+export const Settings = {
+  system: () => api.get<SystemStatus>("/settings/system").then(r => r.data),
+  getDefaults: () => api.get<DefaultUploadOptions>("/settings/defaults").then(r => r.data),
+  setDefaults: (payload: DefaultUploadOptions) =>
+    api.put<DefaultUploadOptions>("/settings/defaults", payload).then(r => r.data),
+};

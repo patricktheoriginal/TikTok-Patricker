@@ -51,6 +51,7 @@ class UploadOptions(BaseModel):
     ai_label: Literal[0, 1] = 0
     proxy: str = ""
     watermark_text: Optional[str] = Field(default=None, max_length=60)
+    music_track: Optional[str] = Field(default=None, max_length=255)
 
 
 class UploadYouTubeRequest(BaseModel):
@@ -102,6 +103,49 @@ class BulkUploadYouTubeRequest(BaseModel):
 
 class BulkJobsCreated(BaseModel):
     jobs: dict[str, str]  # username -> job_id
+
+
+# ---------- upload logs (history) --------------------------------------------
+
+class UploadLogListItem(BaseModel):
+    id: int
+    job_id: str
+    username: str
+    source_type: str
+    source_ref: str
+    title: str
+    is_bulk: bool
+    status: str
+    stage: str
+    message: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class UploadLogDetail(UploadLogListItem):
+    output: str
+
+
+# ---------- settings -----------------------------------------------------------
+
+class SystemStatus(BaseModel):
+    ffmpeg_available: bool
+    node_available: bool
+    scheduler_last_seen: Optional[datetime]
+    cookies_dir: str
+    videos_dir: str
+    music_dir: str
+
+
+class DefaultUploadOptions(BaseModel):
+    allow_comment: Literal[0, 1] = 1
+    allow_duet: Literal[0, 1] = 0
+    allow_stitch: Literal[0, 1] = 0
+    visibility_type: Literal[0, 1] = 0
+    watermark_text: Optional[str] = Field(default=None, max_length=60)
+    music_track: Optional[str] = Field(default=None, max_length=255)
 
 
 # ---------- schedules --------------------------------------------------------
@@ -169,6 +213,12 @@ class VideoFileInfo(BaseModel):
     size_bytes: int
     modified_at: datetime
     duration_seconds: Optional[float] = None
+
+
+class MusicTrackInfo(BaseModel):
+    name: str
+    size_bytes: int
+    modified_at: datetime
 
 
 # ---------- login (noVNC) ----------------------------------------------------

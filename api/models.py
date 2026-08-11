@@ -58,6 +58,37 @@ class ScheduledUpload(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=now_utc)
 
 
+# ---------- upload history (immediate + bulk, not scheduled) ----------------
+
+class UploadLog(SQLModel, table=True):
+    __tablename__ = "upload_logs"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    job_id: str = Field(index=True, max_length=64)
+    username: str = Field(index=True, max_length=128)
+    source_type: str = Field(max_length=16)  # local | youtube
+    source_ref: str  # original filename or YouTube URL
+    title: str = Field(max_length=2200)
+    is_bulk: bool = Field(default=False)
+
+    status: str = Field(default="running", index=True, max_length=16)  # running | succeeded | failed
+    stage: str = Field(default="Queued…")
+    message: Optional[str] = Field(default=None)
+    output: str = Field(default="")  # captured stdout from the underlying uploader
+
+    created_at: datetime = Field(default_factory=now_utc, index=True)
+    updated_at: datetime = Field(default_factory=now_utc)
+
+
+# ---------- app-wide settings (key/value) ------------------------------------
+
+class AppSetting(SQLModel, table=True):
+    __tablename__ = "app_settings"
+
+    key: str = Field(primary_key=True, max_length=64)
+    value: str = Field(default="")
+
+
 # ---------- noVNC login sessions --------------------------------------------
 
 class LoginSession(SQLModel, table=True):

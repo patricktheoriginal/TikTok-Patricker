@@ -5,7 +5,7 @@
 </p>
 
 <p align="center"><strong>A local-first TikTok upload control panel.</strong><br>
-Upload straight from the browser, push one video to many accounts at once, watch real progress the whole way through, and let a scheduler post while you're away.</p>
+Upload straight from the browser, push one video to many accounts at once, watch real progress the whole way through, and keep a full history of every attempt.</p>
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-blue">
@@ -19,7 +19,7 @@ Upload straight from the browser, push one video to many accounts at once, watch
 
 ## What this is
 
-Tiktok Patricker uploads videos to TikTok by talking directly to TikTok's own web upload API (via `requests`, not a headless browser doing clicks) — so a single upload takes seconds, not minutes. On top of that core uploader sits a full local web app: manage multiple accounts, upload one video to several accounts in parallel, schedule posts for later, watermark clips before they go out, and watch every step of the pipeline (download → watermark → transfer → publish) as it happens.
+Tiktok Patricker uploads videos to TikTok by talking directly to TikTok's own web upload API (via `requests`, not a headless browser doing clicks) — so a single upload takes seconds, not minutes. On top of that core uploader sits a full local web app: manage multiple accounts, upload one video to several accounts in parallel, schedule posts for later, watermark clips and swap in background music before they go out, and watch every step of the pipeline as it happens — with a permanent, searchable log of everything that's ever been posted.
 
 It also still ships the original flag-based CLI, unchanged, for anyone who prefers the terminal or wants to script it.
 
@@ -28,6 +28,10 @@ It also still ships the original flag-based CLI, unchanged, for anyone who prefe
 | Accounts | Upload (bulk mode) |
 |---|---|
 | ![Accounts](docs/screenshots/accounts.png) | ![Bulk upload](docs/screenshots/upload-bulk.png) |
+
+| Logs | Settings |
+|---|---|
+| ![Logs](docs/screenshots/logs.png) | ![Settings](docs/screenshots/settings.png) |
 
 | Videos | Schedules | Browser login |
 |---|---|---|
@@ -38,15 +42,19 @@ It also still ships the original flag-based CLI, unchanged, for anyone who prefe
 ## Features
 
 - **Fast uploads** — direct API calls, no Selenium clicking through the TikTok UI.
-- **Bulk upload** — pick several accounts, drop one video (or paste one YouTube link), post to all of them. The video is only downloaded/watermarked **once** and shared across accounts, not re-processed per account.
+- **Bulk upload** — pick several accounts, drop one video (or paste one YouTube link), post to all of them. The video is only downloaded/watermarked/scored with music **once** and shared across accounts, not re-processed per account.
 - **Live progress, not a spinner** — every upload streams real stage-by-stage progress (downloading, watermarking, transferring, publishing) with an actual percentage, over Server-Sent Events.
 - **Watermarking** — optionally burn a text watermark into the bottom-right corner before upload, per upload or per batch.
+- **Background music** — drop audio files into `MusicDir/` and pick one to replace a clip's original audio track before it goes out, looped/trimmed to fit.
+- **Full upload history** — every immediate/bulk upload (not just scheduled ones) is logged permanently: account, status, final message, and the *complete captured output* of the underlying uploader, browsable and filterable on the Logs page.
+- **Settings page** — at-a-glance system health (ffmpeg, Node.js, whether the scheduler process is actually alive) and default upload options that pre-fill the Upload form.
 - **Scheduling** — queue an upload for up to 10 days out; a separate scheduler service polls and posts it, with retry on transient failure.
 - **YouTube → TikTok** — paste a YouTube (or Shorts) URL instead of a local file; it's downloaded via `yt-dlp` and re-uploaded.
 - **Multi-account session hygiene** — each account keeps a stable browser fingerprint (User-Agent) across every upload instead of randomizing per request, which is what real sessions look like.
 - **Two ways to log in** — the original CLI flow (opens a real Chrome window you log into by hand), or an in-browser virtual-machine login (noVNC) from the web UI, for boxes without a local display.
 - **Video library** — browse everything in `VideosDirPath/` with real thumbnails and durations (via `ffmpeg`/`ffprobe`), click to preview.
 - **Hashtags & mentions that actually work** — `#tag` and `@user` in captions are sent as real TikTok entities, not plain text.
+- **Responsive UI** — the control panel works down to phone-width, with a proper off-canvas nav drawer, not just a squished desktop layout.
 
 ## Architecture
 
@@ -71,8 +79,8 @@ It also still ships the original flag-based CLI, unchanged, for anyone who prefe
 ```
 
 - **`tiktok_uploader/`** — the core: login, cookie storage, the actual TikTok upload flow (project creation → chunked video transfer → publish), YouTube resolution via `yt-dlp`, and the Node.js `tiktok-signature` helper that computes TikTok's request signatures.
-- **`api/`** — FastAPI service backing the web UI. Immediate uploads run as background jobs (not blocking HTTP requests) so a slow YouTube download or a big batch doesn't time out a request; progress streams back over SSE.
-- **`scheduler/`** — a small polling worker, separate from the API process, that claims due `ScheduledUpload` rows and runs them through the same core uploader.
+- **`api/`** — FastAPI service backing the web UI. Immediate uploads run as background jobs (not blocking HTTP requests) so a slow YouTube download or a big batch doesn't time out a request; progress streams back over SSE, and every job writes a permanent row to the upload-logs table (with thread-isolated captured output, even for concurrent bulk jobs).
+- **`scheduler/`** — a small polling worker, separate from the API process, that claims due `ScheduledUpload` rows and runs them through the same core uploader; writes a heartbeat the Settings page reads to show whether it's actually alive.
 - **`novnc/`** — an optional container that runs a real Chromium instance behind noVNC so you can log in through the browser instead of a local Chrome window. Needs Docker; the CLI/local login flow works without it.
 - **`webapp/`** — the control panel itself.
 
@@ -83,7 +91,7 @@ It also still ships the original flag-based CLI, unchanged, for anyone who prefe
 | **Python 3.9+** | Core uploader, API, scheduler | `python3 --version` |
 | **Node.js 18+** | TikTok signature generation, web UI build | `node --version` |
 | **Google Chrome** | CLI/local login flow (opens a real window) | any recent version |
-| **ffmpeg** | Audio-track merging on YouTube downloads, video thumbnails, watermarking | `ffmpeg -version` |
+| **ffmpeg** | Audio-track merging on YouTube downloads, video thumbnails, watermarking, music mixing | `ffmpeg -version` |
 | **Docker** *(optional)* | Only needed for the noVNC in-browser login and the one-command full-stack `docker-compose up` | `docker --version` |
 
 On macOS: `brew install ffmpeg`. On Debian/Ubuntu: `apt install ffmpeg`.
@@ -117,7 +125,7 @@ cd tiktok_uploader/tiktok-signature && npm install && cd ../..
 cd webapp && npm install && cd ..
 
 cp .env.example .env
-mkdir -p CookiesDir VideosDirPath data
+mkdir -p CookiesDir VideosDirPath MusicDir data
 ```
 
 Run the API:
@@ -132,7 +140,7 @@ Run the web app (dev server, proxies `/api` to `:8000`):
 cd webapp && npm run dev
 ```
 
-Run the scheduler if you want scheduled posts to actually fire:
+Run the scheduler if you want scheduled posts to actually fire (also lets Settings show it as alive):
 
 ```bash
 python3 -m scheduler.main
@@ -175,9 +183,15 @@ python3 cli.py upload --user my_account -yt "https://www.youtube.com/shorts/xxxx
 
 ### 3. Upload — web UI
 
-Go to **Upload**. Pick an account, drop a video or paste a YouTube URL, write a caption, optionally add a watermark or schedule it — hit **Upload now**. Progress streams live below the form.
+Go to **Upload**. Pick an account, drop a video or paste a YouTube URL, write a caption, optionally add a watermark or background music, or schedule it — hit **Upload now**. Progress streams live below the form.
 
-For posting the same clip to several accounts, flip **Bulk mode** on, pick as many accounts as you want, and submit — each account gets its own progress row, the source video is only fetched/watermarked once.
+For posting the same clip to several accounts, flip **Bulk mode** on, pick as many accounts as you want, and submit — each account gets its own progress row, the source video is only fetched/watermarked/scored once.
+
+Every attempt (bulk or not) shows up on the **Logs** page afterward, including the full raw output from the uploader — useful for figuring out *why* something failed without digging through server logs.
+
+### 4. Settings
+
+The **Settings** page shows whether `ffmpeg`, Node.js, and the scheduler process are actually available/alive, and lets you set default upload options (comment/duet/stitch, visibility, watermark text) that pre-fill the Upload form next time.
 
 ## Configuration
 
@@ -187,6 +201,7 @@ For posting the same clip to several accounts, flip **Bulk mode** on, pick as ma
 |---|---|---|
 | `COOKIES_DIR` | Session cookie storage | `./CookiesDir` |
 | `VIDEOS_DIR` | Video file storage | `./VideosDirPath` |
+| `MUSIC_DIR` | Background-music track storage | `./MusicDir` |
 | `IMAGEMAGICK_FONT` / `_SIZE` / `_FOREGROUND_COLOR` / `_BACKGROUND_COLOR` | Legacy text-overlay settings (CLI `Video.createVideo`) | — |
 | `LANG` | Language preference | `en` |
 
@@ -200,21 +215,25 @@ Tiktok-Patricker/
 ├── config.txt                 # App configuration
 ├── api/                       # FastAPI backend
 │   ├── main.py
-│   ├── routers/                 accounts, uploads, schedules, videos, login
-│   └── services/                 job progress, watermarking, thumbnails, tiktok/youtube adapters
+│   ├── models.py                accounts, schedules, upload logs, settings, login sessions
+│   ├── routers/                 accounts, uploads, schedules, logs, settings, videos, music, login
+│   └── services/                 job progress, output capture, watermarking, music mixing,
+│                                  thumbnails, tiktok/youtube adapters
 ├── webapp/                    # React + Vite + Tailwind control panel
 ├── scheduler/                 # Polling worker for scheduled uploads
 ├── novnc/                     # Optional in-browser login container
 ├── tiktok_uploader/           # Core upload/login logic
 │   └── tiktok-signature/        Node.js signature generation
 ├── CookiesDir/                 (git-ignored — session cookies)
-└── VideosDirPath/               (git-ignored — video files)
+├── VideosDirPath/               (git-ignored — video files)
+└── MusicDir/                    (git-ignored — background-music tracks)
 ```
 
 ## Notes
 
 - This talks to TikTok's undocumented web endpoints, not an official API — behavior can change, and TikTok's own automation detection applies. Space out uploads and avoid rapid bursts; sustained bursts from a single session are what trigger it, not the tool itself.
-- `CookiesDir/`, `.env`, and the local SQLite database are git-ignored on purpose — they hold live session credentials. Never commit them.
+- YouTube download quality is capped by what YouTube currently allows without a PO token (their newer anti-bot requirement) — often 360p for a given video regardless of its real resolution. The downloader already tries every available client to get the best it can; going higher would mean running a separate PO-token-minting service, which isn't included here.
+- `CookiesDir/`, `MusicDir/`, `.env`, and the local SQLite database are git-ignored on purpose — they hold live session credentials or files you may not have redistribution rights to. Never commit them.
 
 ## License
 

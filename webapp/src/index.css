@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    @apply bg-tiktok-bg text-tiktok-text;
+    @apply bg-tiktok-bg text-tiktok-text font-sans;
   }
 }
 

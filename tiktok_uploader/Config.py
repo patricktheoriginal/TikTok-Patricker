@@ -5,6 +5,7 @@ class Config:
     _DEFAULT_OPTIONS = {
         "COOKIES_DIR": "./CookiesDir",
         "VIDEOS_DIR": "./VideosDirPath",
+        "MUSIC_DIR": "./MusicDir",
         "POST_PROCESSING_VIDEO_PATH": "./VideosDirPath",
         "IMAGEMAGICK_FONT": "Arial", 
         "IMAGEMAGICK_FONT_SIZE": 80,
@@ -80,6 +81,11 @@ class Config:
         """Directory where videos are stored"""
         return self.get_option_by_name("VIDEOS_DIR")
     
+    @property
+    def music_dir(self):
+        """Directory of audio tracks selectable as background music"""
+        return self.get_option_by_name("MUSIC_DIR")
+
     @property
     def post_processing_video_path(self):
         """Directory where video are saved after processing"""

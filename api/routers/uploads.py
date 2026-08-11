@@ -1,15 +1,19 @@
-"""Immediate upload endpoint — now job-based instead of one blocking request.
+"""Immediate upload endpoint — job-based instead of one blocking request.
 
 Two content types kick off a background job and return a `job_id` right
-away (the YouTube download + TikTok chunked upload together can take well
-over a minute, too long to hold a single HTTP request open):
+away (the YouTube download + effects + TikTok chunked upload together can
+take well over a minute, too long to hold a single HTTP request open):
   * multipart/form-data with a `video` file + form fields — read into a temp
     file *before* the response, uploaded via the adapter in a worker thread.
   * application/json with {youtube_url, ...} — resolved via yt-dlp then
     uploaded, all in a worker thread.
 
-The frontend follows progress via `GET /jobs/{id}/events` (SSE), mirroring
-the noVNC login flow's event stream.
+Each job also writes a permanent UploadLog row (see api/services/
+upload_logs.py) capturing status, final message, and the full stdout the
+underlying uploader printed — that's what backs the Logs page.
+
+The frontend follows live progress via `GET /jobs/{id}/events` (SSE),
+mirroring the noVNC login flow's event stream.
 
 Scheduling is NOT handled here — see /api/schedules.
 """
@@ -24,10 +28,12 @@ from typing import AsyncIterator, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlmodel import Session, select
+
 from sse_starlette.sse import EventSourceResponse
 
 from api.db import engine, get_session, now_utc
 from api.models import Account
+from api.routers import music as music_router
 from api.schemas import (
     BulkJobsCreated,
     BulkUploadYouTubeRequest,
@@ -36,7 +42,8 @@ from api.schemas import (
     UploadOptions,
     UploadYouTubeRequest,
 )
-from api.services import job_store, tiktok_adapter, watermark, youtube
+from api.services import job_store, output_capture, tiktok_adapter, upload_logs, watermark, youtube
+from api.services import audio_mix
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -60,154 +67,209 @@ def _touch_last_used(username: str) -> None:
             s.commit()
 
 
-def _apply_watermark_if_needed(path: str, options: dict, report=None) -> Optional[str]:
-    """Returns a new watermarked file path, or None if no watermark_text was
-    set (caller keeps using the original path in that case)."""
-    text = (options.get("watermark_text") or "").strip()
-    if not text:
-        return None
-    if report:
-        report("Adding watermark…", None)
-    return watermark.apply_watermark(path, text)
+def _apply_effects(path: str, options: dict, report=None) -> tuple[str, list[str]]:
+    """Applies watermark and/or background music, in that order. Returns the
+    final path to upload and every intermediate temp file the caller must
+    clean up (the original `path` is NOT included in that list)."""
+    current = path
+    temps: list[str] = []
+
+    wm_text = (options.get("watermark_text") or "").strip()
+    if wm_text:
+        if report:
+            report("Adding watermark…", None)
+        current = watermark.apply_watermark(current, wm_text)
+        temps.append(current)
+
+    music_name = (options.get("music_track") or "").strip()
+    if music_name:
+        if report:
+            report("Adding music…", None)
+        music_path = music_router.resolve_track_path(music_name)
+        current = audio_mix.mix_audio(current, music_path)
+        temps.append(current)
+
+    return current, temps
 
 
-def _run_file_upload(job_id: str, username: str, title: str, options: dict, tmp_path: str) -> None:
+def _run_file_upload(job_id: str, username: str, title: str, options: dict, tmp_path: str, source_ref: str) -> None:
+    log_id = upload_logs.create_log(job_id, username, "local", source_ref, title)
     cb = job_store.progress_callback_for(job_id)
-    upload_path = tmp_path
-    watermarked_path = None
-    try:
-        watermarked_path = _apply_watermark_if_needed(tmp_path, options, cb)
-        if watermarked_path:
-            upload_path = watermarked_path
-        cb("Uploading to TikTok…", 0)
-        ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
-    except Exception as e:
-        job_store.update(job_id, status="failed", stage="Failed", message=str(e))
-        return
-    finally:
-        for p in (tmp_path, watermarked_path):
-            if p:
+    temps: list[str] = []
+    with output_capture.capture() as buf:
+        try:
+            upload_path, temps = _apply_effects(tmp_path, options, cb)
+            cb("Uploading to TikTok…", 0)
+            ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
+        except Exception as e:
+            job_store.update(job_id, status="failed", stage="Failed", message=str(e))
+            upload_logs.finish_log(log_id, "failed", "Failed", str(e), buf.getvalue())
+            return
+        finally:
+            for p in (tmp_path, *temps):
                 try:
                     os.unlink(p)
                 except OSError:
                     pass
-    if ok:
-        _touch_last_used(username)
-        job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
-    else:
-        job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+
+        if ok:
+            _touch_last_used(username)
+            job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
+            upload_logs.finish_log(log_id, "succeeded", "Done", "upload completed", buf.getvalue())
+        else:
+            job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+            upload_logs.finish_log(log_id, "failed", "Failed", "upload failed", buf.getvalue())
 
 
 def _run_youtube_upload(job_id: str, username: str, title: str, youtube_url: str, options: dict) -> None:
+    log_id = upload_logs.create_log(job_id, username, "youtube", youtube_url, title)
     cb = job_store.progress_callback_for(job_id)
-    try:
-        video_path = youtube.download(youtube_url, progress_cb=cb)
-    except Exception as e:
-        job_store.update(job_id, status="failed", stage="Failed", message=f"youtube download failed: {e}")
-        return
-    watermarked_path = None
-    try:
-        watermarked_path = _apply_watermark_if_needed(video_path, options, cb)
-        upload_path = watermarked_path or video_path
-        cb("Uploading to TikTok…", 0)
-        ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
-    except Exception as e:
-        job_store.update(job_id, status="failed", stage="Failed", message=f"upload failed: {e}")
-        return
-    finally:
-        if watermarked_path:
-            try:
-                os.unlink(watermarked_path)
-            except OSError:
-                pass
-    if ok:
-        _touch_last_used(username)
-        job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
-    else:
-        job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+    with output_capture.capture() as buf:
+        try:
+            video_path = youtube.download(youtube_url, progress_cb=cb)
+        except Exception as e:
+            msg = f"youtube download failed: {e}"
+            job_store.update(job_id, status="failed", stage="Failed", message=msg)
+            upload_logs.finish_log(log_id, "failed", "Failed", msg, buf.getvalue())
+            return
+
+        temps: list[str] = []
+        try:
+            upload_path, temps = _apply_effects(video_path, options, cb)
+            cb("Uploading to TikTok…", 0)
+            ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
+        except Exception as e:
+            msg = f"upload failed: {e}"
+            job_store.update(job_id, status="failed", stage="Failed", message=msg)
+            upload_logs.finish_log(log_id, "failed", "Failed", msg, buf.getvalue())
+            return
+        finally:
+            for p in temps:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+        if ok:
+            _touch_last_used(username)
+            job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
+            upload_logs.finish_log(log_id, "succeeded", "Done", "upload completed", buf.getvalue())
+        else:
+            job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+            upload_logs.finish_log(log_id, "failed", "Failed", "upload failed", buf.getvalue())
 
 
-def _run_bulk_upload_for(job_id: str, username: str, title: str, options: dict, video_path: str) -> None:
-    """One account's share of a bulk job. Shares a single already-resolved
-    (and already-watermarked, if requested) video_path — only the
+def _run_bulk_upload_for(
+    job_id: str, username: str, title: str, options: dict, video_path: str,
+    source_type: str, source_ref: str, shared_output: str,
+) -> None:
+    """One account's share of a bulk job. `video_path` is already
+    downloaded/watermarked/scored with music by the caller — only the
     per-account TikTok upload runs here, so N accounts don't each
-    re-download/re-transcode/re-transfer the same file."""
+    re-process the same file. `shared_output` (the caller's captured
+    download/effects output) is prepended to this account's own log so the
+    history entry has full context even though that work happened once."""
+    log_id = upload_logs.create_log(job_id, username, source_type, source_ref, title, is_bulk=True)
     cb = job_store.progress_callback_for(job_id)
-    try:
-        cb("Uploading to TikTok…", 0)
-        ok = tiktok_adapter.upload_from_options(username, video_path, title, options, progress_cb=cb)
-    except Exception as e:
-        job_store.update(job_id, status="failed", stage="Failed", message=str(e))
-        return
-    if ok:
-        _touch_last_used(username)
-        job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
-    else:
-        job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+    with output_capture.capture() as buf:
+        try:
+            cb("Uploading to TikTok…", 0)
+            ok = tiktok_adapter.upload_from_options(username, video_path, title, options, progress_cb=cb)
+        except Exception as e:
+            job_store.update(job_id, status="failed", stage="Failed", message=str(e))
+            upload_logs.finish_log(log_id, "failed", "Failed", str(e), shared_output + buf.getvalue())
+            return
+        if ok:
+            _touch_last_used(username)
+            job_store.update(job_id, status="succeeded", stage="Done", percent=100, message="upload completed")
+            upload_logs.finish_log(log_id, "succeeded", "Done", "upload completed", shared_output + buf.getvalue())
+        else:
+            job_store.update(job_id, status="failed", stage="Failed", message="upload failed")
+            upload_logs.finish_log(log_id, "failed", "Failed", "upload failed", shared_output + buf.getvalue())
 
 
-def _run_bulk_file(job_ids: dict[str, str], title: str, options: dict, tmp_path: str) -> None:
+def _run_bulk_file(job_ids: dict[str, str], title: str, options: dict, tmp_path: str, source_ref: str) -> None:
     def broadcast(stage: str, percent) -> None:
         for jid in job_ids.values():
             job_store.update(jid, stage=stage, percent=percent)
 
-    watermarked_path = None
-    try:
-        watermarked_path = _apply_watermark_if_needed(tmp_path, options, broadcast)
-    except Exception as e:
-        for jid in job_ids.values():
-            job_store.update(jid, status="failed", stage="Failed", message=f"watermark failed: {e}")
+    temps: list[str] = []
+    with output_capture.capture() as buf:
         try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        return
-    upload_path = watermarked_path or tmp_path
+            upload_path, temps = _apply_effects(tmp_path, options, broadcast)
+        except Exception as e:
+            for jid in job_ids.values():
+                job_store.update(jid, status="failed", stage="Failed", message=f"effects failed: {e}")
+            for username, jid in job_ids.items():
+                log_id = upload_logs.create_log(jid, username, "local", source_ref, title, is_bulk=True)
+                upload_logs.finish_log(log_id, "failed", "Failed", f"effects failed: {e}", buf.getvalue())
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            return
+        shared_output = buf.getvalue()
 
     threads = [
-        threading.Thread(target=_run_bulk_upload_for, args=(jid, username, title, options, upload_path), daemon=True)
+        threading.Thread(
+            target=_run_bulk_upload_for,
+            args=(jid, username, title, options, upload_path, "local", source_ref, shared_output),
+            daemon=True,
+        )
         for username, jid in job_ids.items()
     ]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    for p in (tmp_path, watermarked_path):
-        if p:
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
+    for p in (tmp_path, *temps):
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
 
 
 def _run_bulk_youtube(job_ids: dict[str, str], title: str, youtube_url: str, options: dict) -> None:
-    # Download once, fan progress out to every account's job so they all show
-    # "Downloading…" together, then each account uploads independently.
     def broadcast(stage: str, percent) -> None:
         for jid in job_ids.values():
             job_store.update(jid, stage=stage, percent=percent)
 
-    try:
-        video_path = youtube.download(youtube_url, progress_cb=broadcast)
-    except Exception as e:
-        for jid in job_ids.values():
-            job_store.update(jid, status="failed", stage="Failed", message=f"youtube download failed: {e}")
-        return
+    with output_capture.capture() as buf:
+        try:
+            video_path = youtube.download(youtube_url, progress_cb=broadcast)
+        except Exception as e:
+            msg = f"youtube download failed: {e}"
+            for username, jid in job_ids.items():
+                job_store.update(jid, status="failed", stage="Failed", message=msg)
+                log_id = upload_logs.create_log(jid, username, "youtube", youtube_url, title, is_bulk=True)
+                upload_logs.finish_log(log_id, "failed", "Failed", msg, buf.getvalue())
+            return
 
-    try:
-        watermarked_path = _apply_watermark_if_needed(video_path, options, broadcast)
-    except Exception as e:
-        for jid in job_ids.values():
-            job_store.update(jid, status="failed", stage="Failed", message=f"watermark failed: {e}")
-        return
-    upload_path = watermarked_path or video_path
+        temps: list[str] = []
+        try:
+            upload_path, temps = _apply_effects(video_path, options, broadcast)
+        except Exception as e:
+            msg = f"effects failed: {e}"
+            for username, jid in job_ids.items():
+                job_store.update(jid, status="failed", stage="Failed", message=msg)
+                log_id = upload_logs.create_log(jid, username, "youtube", youtube_url, title, is_bulk=True)
+                upload_logs.finish_log(log_id, "failed", "Failed", msg, buf.getvalue())
+            return
+        shared_output = buf.getvalue()
 
     threads = [
-        threading.Thread(target=_run_bulk_upload_for, args=(jid, username, title, options, upload_path), daemon=True)
+        threading.Thread(
+            target=_run_bulk_upload_for,
+            args=(jid, username, title, options, upload_path, "youtube", youtube_url, shared_output),
+            daemon=True,
+        )
         for username, jid in job_ids.items()
     ]
     for t in threads:
         t.start()
+    # Note: unlike the file path, the downloaded video isn't cleaned up here —
+    # matches the single-upload YouTube behavior (VideosDirPath keeps the
+    # last download), and per-account threads are still reading it.
 
 
 @router.post("/bulk/file", response_model=BulkJobsCreated, status_code=202)
@@ -242,7 +304,7 @@ async def upload_bulk_file(
         job_store.update(jid, stage="Queued…", percent=0)
     threading.Thread(
         target=_run_bulk_file,
-        args=(job_ids, title, options.model_dump(), tmp.name),
+        args=(job_ids, title, options.model_dump(), tmp.name, video.filename or "upload.mp4"),
         daemon=True,
     ).start()
     return BulkJobsCreated(jobs=job_ids)
@@ -292,7 +354,7 @@ async def upload_file(
     job_store.update(job.id, stage="Queued…", percent=0)
     threading.Thread(
         target=_run_file_upload,
-        args=(job.id, username, title, options.model_dump(), tmp.name),
+        args=(job.id, username, title, options.model_dump(), tmp.name, video.filename or "upload.mp4"),
         daemon=True,
     ).start()
     return UploadJobCreated(job_id=job.id)

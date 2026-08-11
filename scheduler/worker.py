@@ -193,5 +193,17 @@ def loop(poll_interval: float = 30.0) -> None:  # pragma: no cover - driven by t
         except Exception:
             log.exception("tick failed")
             busy = False
+        _write_heartbeat()
         if not busy:
             time.sleep(poll_interval)
+
+
+def _write_heartbeat() -> None:
+    # Lets the Settings page show whether the scheduler process is actually
+    # alive, without any direct process-to-process signaling.
+    from api.services import settings_store
+
+    try:
+        settings_store.set_(settings_store.SCHEDULER_HEARTBEAT_KEY, now_utc().isoformat())
+    except Exception:
+        log.exception("heartbeat write failed")

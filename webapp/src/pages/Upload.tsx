@@ -5,7 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useDropzone } from "react-dropzone";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, UploadCloud, Users, XCircle } from "lucide-react";
-import { Accounts, Schedules, Uploads, UploadJob } from "../api/client";
+import { Accounts, Music, Schedules, Settings, Uploads, UploadJob } from "../api/client";
 import clsx from "clsx";
 
 const ytRe =
@@ -25,6 +25,7 @@ const schema = z
     visibility_type: z.number().default(0),
     add_watermark: z.boolean().default(false),
     watermark_text: z.string().max(60, "Max 60 chars").default("Patrick"),
+    music_track: z.string().default(""),
   })
   .superRefine((val, ctx) => {
     if (val.source_type === "youtube") {
@@ -102,6 +103,7 @@ function ProgressBar({ percent }: { percent: number | null }) {
 
 export default function UploadPage() {
   const { data: accounts } = useQuery({ queryKey: ["accounts"], queryFn: Accounts.list });
+  const { data: musicTracks } = useQuery({ queryKey: ["music"], queryFn: Music.list });
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -125,9 +127,27 @@ export default function UploadPage() {
       visibility_type: 0,
       add_watermark: false,
       watermark_text: "Patrick",
+      music_track: "",
     },
   });
   const sourceType = form.watch("source_type");
+
+  // Pre-fill from saved defaults (Settings page) once, without clobbering
+  // anything the user has already started typing.
+  useEffect(() => {
+    Settings.getDefaults().then(d => {
+      form.setValue("allow_comment", d.allow_comment);
+      form.setValue("allow_duet", d.allow_duet);
+      form.setValue("allow_stitch", d.allow_stitch);
+      form.setValue("visibility_type", d.visibility_type);
+      if (d.watermark_text) {
+        form.setValue("add_watermark", true);
+        form.setValue("watermark_text", d.watermark_text);
+      }
+      if (d.music_track) form.setValue("music_track", d.music_track);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const filePreviewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl); }, [filePreviewUrl]);
@@ -149,6 +169,7 @@ export default function UploadPage() {
     allow_stitch: values.allow_stitch,
     visibility_type: values.visibility_type,
     watermark_text: values.add_watermark ? values.watermark_text.trim() : null,
+    music_track: values.music_track || null,
   });
 
   const toggleBulkAccount = (username: string) => {
@@ -530,6 +551,21 @@ export default function UploadPage() {
                 </p>
               </div>
             )}
+          </div>
+
+          <div className="mt-3 pt-3 border-t border-tiktok-border">
+            <label className="label">Background music (optional)</label>
+            <select className="input max-w-xs" {...form.register("music_track")}>
+              <option value="">None — keep original audio</option>
+              {musicTracks?.map(m => (
+                <option key={m.name} value={m.name}>{m.name}</option>
+              ))}
+            </select>
+            <p className="text-xs text-tiktok-muted mt-1">
+              {musicTracks && musicTracks.length === 0
+                ? "Drop .mp3/.m4a/.wav files into MusicDir/ to see them here."
+                : "Replaces the video's original audio, looped/trimmed to fit."}
+            </p>
           </div>
         </details>
 
