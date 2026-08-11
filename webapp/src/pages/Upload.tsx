@@ -26,6 +26,7 @@ const schema = z
     add_watermark: z.boolean().default(false),
     watermark_text: z.string().max(60, "Max 60 chars").default("Patrick"),
     music_track: z.string().default(""),
+    proxy: z.string().default(""),
   })
   .superRefine((val, ctx) => {
     if (val.source_type === "youtube") {
@@ -34,6 +35,9 @@ const schema = z
       } else if (!ytRe.test(val.youtube_url)) {
         ctx.addIssue({ code: "custom", path: ["youtube_url"], message: "Not a valid YouTube URL" });
       }
+    }
+    if (val.proxy && !/^https?:\/\/.+/i.test(val.proxy)) {
+      ctx.addIssue({ code: "custom", path: ["proxy"], message: "Must start with http:// or https://" });
     }
     if (val.scheduled_for) {
       const when = new Date(val.scheduled_for);
@@ -128,6 +132,7 @@ export default function UploadPage() {
       add_watermark: false,
       watermark_text: "Patrick",
       music_track: "",
+      proxy: "",
     },
   });
   const sourceType = form.watch("source_type");
@@ -170,6 +175,7 @@ export default function UploadPage() {
     visibility_type: values.visibility_type,
     watermark_text: values.add_watermark ? values.watermark_text.trim() : null,
     music_track: values.music_track || null,
+    proxy: values.proxy.trim(),
   });
 
   const toggleBulkAccount = (username: string) => {
@@ -565,6 +571,21 @@ export default function UploadPage() {
               {musicTracks && musicTracks.length === 0
                 ? "Drop .mp3/.m4a/.wav files into MusicDir/ to see them here."
                 : "Replaces the video's original audio, looped/trimmed to fit."}
+            </p>
+          </div>
+
+          <div className="mt-3 pt-3 border-t border-tiktok-border">
+            <label className="label">Proxy (optional)</label>
+            <input
+              className="input max-w-xs"
+              placeholder="http://user:pass@host:port"
+              {...form.register("proxy")}
+            />
+            {form.formState.errors.proxy && (
+              <p className="text-xs text-brand-400 mt-1">{form.formState.errors.proxy.message}</p>
+            )}
+            <p className="text-xs text-tiktok-muted mt-1">
+              Routes this upload's TikTok requests through an HTTP(S) proxy.
             </p>
           </div>
         </details>
