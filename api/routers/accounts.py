@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
 from api.db import get_session, now_utc
-from api.models import Account
+from api.models import Account, ScheduledUpload
 from api.schemas import AccountCreate, AccountRead, AccountUpdate
 from api.services import cookie_store
 
@@ -82,6 +82,19 @@ def delete_account(account_id: int, session: Session = Depends(get_session)):
     acct = session.get(Account, account_id)
     if not acct:
         raise HTTPException(status_code=404, detail="account not found")
+    # ScheduledUpload.account_id is a foreign key and PRAGMA foreign_keys=ON
+    # is set on every connection (api/db.py) — deleting an account that
+    # still has schedule rows (even old succeeded/cancelled ones) would
+    # otherwise raise an unhandled IntegrityError. Those rows are meaningless
+    # without their account, so they go with it. Flushed as its own step:
+    # Account and ScheduledUpload have no declared ORM relationship(), so
+    # SQLAlchemy's flush doesn't know to order these deletes by FK dependency
+    # if they're queued together — it can (and did, verified) emit `DELETE
+    # FROM accounts` before `DELETE FROM scheduled_uploads` in the same
+    # flush, and SQLite's per-statement FK check bounces it.
+    for sched in session.exec(select(ScheduledUpload).where(ScheduledUpload.account_id == account_id)).all():
+        session.delete(sched)
+    session.flush()
     # Delete DB row first — if cookie deletion fails afterwards the user can
     # still re-import. The reverse is harder to recover from.
     username = acct.username

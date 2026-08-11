@@ -24,7 +24,7 @@ import json
 import os
 import tempfile
 import threading
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlmodel import Session, select
@@ -33,7 +33,6 @@ from sse_starlette.sse import EventSourceResponse
 
 from api.db import engine, get_session, now_utc
 from api.models import Account
-from api.routers import music as music_router
 from api.schemas import (
     BulkJobsCreated,
     BulkUploadYouTubeRequest,
@@ -42,8 +41,8 @@ from api.schemas import (
     UploadOptions,
     UploadYouTubeRequest,
 )
-from api.services import job_store, output_capture, tiktok_adapter, upload_logs, watermark, youtube
-from api.services import audio_mix
+from api.services import job_store, output_capture, tiktok_adapter, upload_logs, youtube
+from api.services.effects import apply_effects
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -67,38 +66,13 @@ def _touch_last_used(username: str) -> None:
             s.commit()
 
 
-def _apply_effects(path: str, options: dict, report=None) -> tuple[str, list[str]]:
-    """Applies watermark and/or background music, in that order. Returns the
-    final path to upload and every intermediate temp file the caller must
-    clean up (the original `path` is NOT included in that list)."""
-    current = path
-    temps: list[str] = []
-
-    wm_text = (options.get("watermark_text") or "").strip()
-    if wm_text:
-        if report:
-            report("Adding watermark…", None)
-        current = watermark.apply_watermark(current, wm_text)
-        temps.append(current)
-
-    music_name = (options.get("music_track") or "").strip()
-    if music_name:
-        if report:
-            report("Adding music…", None)
-        music_path = music_router.resolve_track_path(music_name)
-        current = audio_mix.mix_audio(current, music_path)
-        temps.append(current)
-
-    return current, temps
-
-
 def _run_file_upload(job_id: str, username: str, title: str, options: dict, tmp_path: str, source_ref: str) -> None:
     log_id = upload_logs.create_log(job_id, username, "local", source_ref, title)
     cb = job_store.progress_callback_for(job_id)
     temps: list[str] = []
     with output_capture.capture() as buf:
         try:
-            upload_path, temps = _apply_effects(tmp_path, options, cb)
+            upload_path, temps = apply_effects(tmp_path, options, cb)
             cb("Uploading to TikTok…", 0)
             ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
         except Exception as e:
@@ -135,7 +109,7 @@ def _run_youtube_upload(job_id: str, username: str, title: str, youtube_url: str
 
         temps: list[str] = []
         try:
-            upload_path, temps = _apply_effects(video_path, options, cb)
+            upload_path, temps = apply_effects(video_path, options, cb)
             cb("Uploading to TikTok…", 0)
             ok = tiktok_adapter.upload_from_options(username, upload_path, title, options, progress_cb=cb)
         except Exception as e:
@@ -196,7 +170,7 @@ def _run_bulk_file(job_ids: dict[str, str], title: str, options: dict, tmp_path:
     temps: list[str] = []
     with output_capture.capture() as buf:
         try:
-            upload_path, temps = _apply_effects(tmp_path, options, broadcast)
+            upload_path, temps = apply_effects(tmp_path, options, broadcast)
         except Exception as e:
             for jid in job_ids.values():
                 job_store.update(jid, status="failed", stage="Failed", message=f"effects failed: {e}")
@@ -247,7 +221,7 @@ def _run_bulk_youtube(job_ids: dict[str, str], title: str, youtube_url: str, opt
 
         temps: list[str] = []
         try:
-            upload_path, temps = _apply_effects(video_path, options, broadcast)
+            upload_path, temps = apply_effects(video_path, options, broadcast)
         except Exception as e:
             msg = f"effects failed: {e}"
             for username, jid in job_ids.items():

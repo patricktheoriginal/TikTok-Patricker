@@ -39,6 +39,7 @@ export default function LogsPage() {
       toast.push("info", "Log entry deleted.");
       setSelected(null);
     },
+    onError: (e: any) => toast.push("error", e?.response?.data?.detail ?? e.message),
   });
 
   return (

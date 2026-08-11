@@ -15,10 +15,13 @@ from typing import Optional
 from sqlalchemy import and_, update
 from sqlmodel import Session, select
 
+import os
+
 import api.db as _api_db
 from api.db import now_utc
 from api.models import Account, ScheduledUpload
 from api.services import tiktok_adapter, youtube
+from api.services.effects import apply_effects
 
 log = logging.getLogger("scheduler.worker")
 
@@ -141,10 +144,22 @@ def run_one(row: ScheduledUpload) -> tuple[bool, str]:
         video_path = row.source_ref
 
     options = json.loads(row.options_json or "{}")
+
+    temps: list[str] = []
     try:
-        ok = tiktok_adapter.upload_from_options(username, video_path, row.title, options)
+        upload_path, temps = apply_effects(video_path, options)
+    except Exception as e:
+        return False, f"watermark/music failed: {e}"
+    try:
+        ok = tiktok_adapter.upload_from_options(username, upload_path, row.title, options)
     except Exception as e:
         return False, f"upload raised: {e}"
+    finally:
+        for p in temps:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
     return ok, "succeeded" if ok else "upload returned false"
 
 

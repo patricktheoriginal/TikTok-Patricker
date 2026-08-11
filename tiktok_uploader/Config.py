@@ -66,7 +66,13 @@ class Config:
         return line.split("=")[1].strip().replace('"', '')
 
     def get_option_by_name(self, opt_name: str):
-        return self._options.get(opt_name)
+        # Falls back to the built-in default when a loaded config.txt
+        # predates this option (e.g. an existing deployment upgrading to a
+        # version that added a new setting) — otherwise callers get None
+        # and crash on the first os.path.join() that uses it.
+        if opt_name in self._options:
+            return self._options[opt_name]
+        return Config._DEFAULT_OPTIONS.get(opt_name)
     
     def _insert_option(self, opt_name: str, value):
         self._options[opt_name] = value
