@@ -234,7 +234,3 @@ Tiktok-Patricker/
 - This talks to TikTok's undocumented web endpoints, not an official API — behavior can change, and TikTok's own automation detection applies. Space out uploads and avoid rapid bursts; sustained bursts from a single session are what trigger it, not the tool itself.
 - YouTube download quality is capped by what YouTube currently allows without a PO token (their newer anti-bot requirement) — often 360p for a given video regardless of its real resolution. The downloader already tries every available client to get the best it can; going higher would mean running a separate PO-token-minting service, which isn't included here.
 - `CookiesDir/`, `MusicDir/`, `.env`, and the local SQLite database are git-ignored on purpose — they hold live session credentials or files you may not have redistribution rights to. Never commit them.
-
-## License
-
-MIT — see [LICENSE](LICENSE). Originally forked from [makiisthenes/TiktokAutoUploader](https://github.com/makiisthenes/TiktokAutoUploader).
